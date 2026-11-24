@@ -585,6 +585,10 @@ class UI(InfoHandler):
         """
         Handle all annoying popups during UI switching.
         """
+        from module.ui.known_settings import dismiss_known_voice_settings
+        if dismiss_known_voice_settings(self):
+            return True
+
         # Popups appear at page_os
         # Has a popup_confirm variant
         # so must take precedence
