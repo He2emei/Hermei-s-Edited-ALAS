@@ -107,7 +107,12 @@ class CoalitionCombat(CoalitionUI, CampaignBase):
             if self.appear_then_click(BATTLE_STATUS, offset=(80, 20), interval=2):
                 # About (+53, +3)
                 continue
-            if self.appear_then_click(COALITION_REWARD_CONFIRM, offset=(20, 20), interval=2):
+            disable_legacy_reward_confirm = (
+                self.config.SERVER == 'cn' and
+                self.config.Campaign_Event == 'coalition_20261124'
+            )
+            if (not disable_legacy_reward_confirm and
+                    self.appear_then_click(COALITION_REWARD_CONFIRM, offset=(20, 20), interval=2)):
                 # Stop clicking BATTLE_STATUS because combat ends
                 status_clicked = False
                 continue
