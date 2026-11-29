@@ -33,6 +33,11 @@ SUPPLY_PACK_CONFIRM_BLUE = Button(
     button={'cn': (702, 482, 878, 541)},
     file={'cn': './assets/cn/freebies/SUPPLY_PACK_CONFIRM_BLUE.png'},
     name='SUPPLY_PACK_CONFIRM_BLUE')
+CN_WEEKLY_CATEGORY_CHECK = Button(
+    area={'cn': (0, 229, 159, 286)}, color={'cn': (92, 181, 231)},
+    button={'cn': (0, 229, 159, 286)},
+    file={'cn': './assets/cn/freebies/CN_WEEKLY_CATEGORY_CHECK.png'},
+    name='CN_WEEKLY_CATEGORY_CHECK')
 SUPPLY_PACK_PREVIEW_NAME = (270, 425, 435, 460)
 SUPPLY_PACK_PRICE_AREA = (650, 505, 710, 547)
 SUPPLY_PACK_PRICE_TEXT = (655, 505, 710, 547)
@@ -40,6 +45,13 @@ SUPPLY_PACK_CONFIRM_TEXT = (435, 330, 840, 365)
 
 
 class SupplyPack(CampaignStatus):
+    def weekly_listing_check(self):
+        """Recognize the selected weekly-offer list for the active server."""
+        config = getattr(self, 'config', None)
+        server = getattr(config, 'SERVER', '')
+        button = CN_WEEKLY_CATEGORY_CHECK if server == 'cn' else page_supply_pack.check_button
+        return self.match_template_color(button, offset=(20, 20))
+
     def supply_pack_find(self, supply_pack, skip_first_screenshot=True):
         """
         Find a supply pack with at most 8 leftward swipes.
@@ -85,14 +97,14 @@ class SupplyPack(CampaignStatus):
         return None
 
     def _open_stable_weekly_candidate(self):
-        if not self.match_template_color(page_supply_pack.check_button, offset=(20, 20)):
+        if not self.weekly_listing_check():
             return False
         first = self._weekly_free_price_candidate()
         if first is None:
             return False
         location = tuple(first.button)
         self.device.screenshot()
-        if not self.match_template_color(page_supply_pack.check_button, offset=(20, 20)):
+        if not self.weekly_listing_check():
             return False
         second = self._weekly_free_price_candidate()
         if second is None or tuple(second.button) != location:
@@ -109,11 +121,11 @@ class SupplyPack(CampaignStatus):
         """
         max_swipes = min(24, max(0, int(max_swipes)))
         list_area = (195, 180, 1000, 665)
-        if not self.match_template_color(page_supply_pack.check_button, offset=(20, 20)):
+        if not self.weekly_listing_check():
             return False
         if self._open_stable_weekly_candidate():
             return True
-        if not self.match_template_color(page_supply_pack.check_button, offset=(20, 20)):
+        if not self.weekly_listing_check():
             return False
         previous = crop(self.device.image, list_area, copy=True)
         if max_swipes:
@@ -121,7 +133,7 @@ class SupplyPack(CampaignStatus):
                 self.device.swipe_vector((650, 0), box=list_area, duration=(0.8, 1.0))
                 self.device.sleep(0.7)
                 self.device.screenshot()
-                if not self.match_template_color(page_supply_pack.check_button, offset=(20, 20)):
+                if not self.weekly_listing_check():
                     return False
                 current = crop(self.device.image, list_area, copy=True)
                 if cv2.absdiff(current, previous).mean() < 1.0:
@@ -129,11 +141,11 @@ class SupplyPack(CampaignStatus):
                 self.device.click_record_clear()
                 previous = current
         for swipe in range(max_swipes + 1):
-            if not self.match_template_color(page_supply_pack.check_button, offset=(20, 20)):
+            if not self.weekly_listing_check():
                 return False
             if self._open_stable_weekly_candidate():
                 return True
-            if not self.match_template_color(page_supply_pack.check_button, offset=(20, 20)):
+            if not self.weekly_listing_check():
                 return False
             if swipe == max_swipes:
                 break
@@ -141,7 +153,7 @@ class SupplyPack(CampaignStatus):
             self.device.swipe_vector((-150, 0), box=list_area, duration=(0.9, 1.1))
             self.device.sleep(0.7)
             self.device.screenshot()
-            if not self.match_template_color(page_supply_pack.check_button, offset=(20, 20)):
+            if not self.weekly_listing_check():
                 return False
             current = crop(self.device.image, list_area, copy=True)
             if cv2.absdiff(current, previous).mean() < 1.0:
@@ -194,7 +206,7 @@ class SupplyPack(CampaignStatus):
         if not self._preview_controls():
             raise GamePageUnknownError('Unknown weekly supply pack preview; cannot safely cancel')
         self.device.click(SUPPLY_PACK_PREVIEW_CANCEL)
-        if not self._wait_for(lambda: self.match_template_color(page_supply_pack.check_button, offset=(20, 20))):
+        if not self._wait_for(self.weekly_listing_check):
             raise GamePageUnknownError('Could not verify offer-pack list after cancelling preview')
         return True
 
@@ -232,7 +244,7 @@ class SupplyPack(CampaignStatus):
         if not got_items:
             return False
         self.device.click(GET_ITEMS_1 if self.appear(GET_ITEMS_1, offset=(30, 30)) else GET_ITEMS_2)
-        if not self._wait_for(lambda: self.match_template_color(page_supply_pack.check_button, offset=(20, 20))):
+        if not self._wait_for(self.weekly_listing_check):
             raise GamePageUnknownError('Could not verify offer-pack list after collecting weekly supply pack')
         return True
 
@@ -418,12 +430,22 @@ class SupplyPack_250814(SupplyPack):
             in: page_shop
             out: page_supply_pack, supply pack tab
         """
-        logger.info('Goto supply pack')
-        for _ in self.loop():
+        if getattr(getattr(self, 'config', None), 'SERVER', '') != 'cn':
+            logger.info('Goto supply pack')
+            for _ in self.loop():
+                if self.match_template_color(page_supply_pack.check_button, offset=(20, 20)):
+                    logger.info('At supply pack')
+                    break
+                elif self.appear_then_click(page_supply_pack.check_button, offset=(20, 20), interval=3):
+                    continue
+            return
 
-            if self.match_template_color(page_supply_pack.check_button, offset=(20, 20)):
-                logger.info('At supply pack')
-                break
-
-            elif self.appear_then_click(page_supply_pack.check_button, offset=(20, 20), interval=3):
+        from module.exception import GamePageUnknownError
+        logger.info('Goto CN weekly offer list')
+        for _ in self.loop(skip_first=skip_first_screenshot, timeout=30):
+            if self.weekly_listing_check():
+                logger.info('At CN weekly offer list')
+                return
+            if self.appear_then_click(CN_WEEKLY_CATEGORY_CHECK, offset=(20, 20), interval=3):
                 continue
+        raise GamePageUnknownError('Could not verify selected CN weekly offer list')

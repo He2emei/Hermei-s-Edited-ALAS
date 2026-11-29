@@ -7,12 +7,14 @@ from PIL import Image
 from unittest.mock import Mock
 
 from module.freebies.assets import BUY_CONFIRM, FREE_SUPPLY_PACK
-from module.freebies.supply_pack import (SupplyPack, SUPPLY_PACK_PREVIEW_CANCEL,
+from module.freebies.supply_pack import (SupplyPack, SupplyPack_250814,
+                                         CN_WEEKLY_CATEGORY_CHECK, SUPPLY_PACK_PREVIEW_CANCEL,
                                          SUPPLY_PACK_PREVIEW_NAME, SUPPLY_PACK_CONFIRM_CANCEL,
                                          SUPPLY_PACK_CONFIRM_BLUE)
 from module.combat.assets import GET_ITEMS_1, GET_ITEMS_2
 from module.ui.assets import SUPPLY_PACK_CHECK
 from module.ui.page import page_supply_pack
+from module.exception import GamePageUnknownError
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,6 +39,82 @@ def preview_frame(fragment_name):
 
 
 class SupplyPackEntryRegressionTest(unittest.TestCase):
+    def test_actual_selected_weekly_category_is_not_legacy_offer_tab(self):
+        frame = np.asarray(Image.open(FIXTURES / 'current-selected-recommend-shop.png').convert('RGB'))
+        self.assertFalse(page_supply_pack.check_button.match_template_color(
+            frame, offset=(20, 20), similarity=0.85, threshold=30))
+        self.assertTrue(CN_WEEKLY_CATEGORY_CHECK.match_template_color(
+            frame, offset=(20, 20), similarity=0.85, threshold=30))
+
+    def test_cn_entry_route_recognizes_real_selected_weekly_category(self):
+        frame = np.asarray(Image.open(FIXTURES / 'current-selected-recommend-shop.png').convert('RGB'))
+        manager = SupplyPack_250814.__new__(SupplyPack_250814)
+        manager.config = SimpleNamespace(SERVER='cn')
+        manager.device = SimpleNamespace(image=frame)
+        manager.loop = lambda **_kwargs: iter((frame,))
+        calls = []
+        original = manager.weekly_listing_check
+        manager.weekly_listing_check = lambda: calls.append('selected-check') or original()
+        manager.match_template_color = lambda button, **kwargs: button.match_template_color(
+            manager.device.image, similarity=0.85, threshold=30, **kwargs)
+        manager.appear_then_click = Mock(return_value=False)
+        manager.goto_supply_pack()
+        self.assertEqual(calls, ['selected-check'])
+        manager.appear_then_click.assert_not_called()
+
+    def test_cn_route_fails_closed_on_unknown_page_and_non_cn_keeps_generic_route(self):
+        manager = SupplyPack_250814.__new__(SupplyPack_250814)
+        manager.config = SimpleNamespace(SERVER='cn')
+        device_clicks = []
+        manager.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype=np.uint8),
+                                         click=lambda button: device_clicks.append(button))
+        manager.loop = lambda **_kwargs: iter((manager.device.image,))
+        manager.match_template_color = lambda button, **_kwargs: button.match_template_color(
+            manager.device.image, similarity=0.85, threshold=30)
+        def appear_then_click(button, **_kwargs):
+            if manager.match_template_color(button):
+                manager.device.click(button)
+                return True
+            return False
+        manager.appear_then_click = appear_then_click
+        with self.assertRaises(GamePageUnknownError):
+            manager.goto_supply_pack()
+        self.assertEqual(device_clicks, [])
+
+        manager.config.SERVER = 'en'
+        manager.loop = Mock(return_value=iter((manager.device.image,)))
+        manager.match_template_color = Mock(return_value=False)
+        manager.appear_then_click = Mock(return_value=True)
+        manager.goto_supply_pack(skip_first_screenshot=False)
+        manager.match_template_color.assert_called_once_with(
+            page_supply_pack.check_button, offset=(20, 20))
+        manager.appear_then_click.assert_called_once_with(
+            page_supply_pack.check_button, offset=(20, 20), interval=3)
+
+    def test_cn_cancel_and_receipt_return_checks_use_selected_category(self):
+        frame = np.asarray(Image.open(FIXTURES / 'current-selected-recommend-shop.png').convert('RGB'))
+        manager = SupplyPack.__new__(SupplyPack)
+        manager.config = SimpleNamespace(SERVER='cn')
+        manager.device = SimpleNamespace(image=frame, click=Mock())
+        checks = []
+        manager.appear = lambda button, **_kwargs: button is GET_ITEMS_1
+        manager.match_template_color = lambda button, **kwargs: checks.append(button) or button.match_template_color(
+            manager.device.image, similarity=0.85, threshold=30, **kwargs)
+        manager._preview_controls = Mock(return_value=True)
+        manager._wait_for = lambda predicate: predicate()
+        self.assertTrue(manager._cancel_pack_preview())
+        self.assertTrue(manager._collect_verified_purchase())
+        self.assertGreaterEqual(len(checks), 2)
+        self.assertTrue(all(button is CN_WEEKLY_CATEGORY_CHECK for button in checks))
+
+    def test_weekly_listing_helper_preserves_generic_non_cn_page(self):
+        manager = SupplyPack.__new__(SupplyPack)
+        manager.config = SimpleNamespace(SERVER='en')
+        checked = []
+        manager.match_template_color = lambda button, **_kwargs: checked.append(button) or True
+        self.assertTrue(manager.weekly_listing_check())
+        self.assertEqual(checked, [page_supply_pack.check_button])
+
     def test_cn_offer_packs_tab_matches_real_selected_frame(self):
         frame = frame_with_tab('alas2-offer-packs-tab-current-tab.png')
         self.assertTrue(SUPPLY_PACK_CHECK.match_template_color(frame, offset=(0, 0), similarity=0.85,

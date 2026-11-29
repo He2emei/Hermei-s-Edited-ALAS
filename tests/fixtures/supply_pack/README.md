@@ -4,6 +4,12 @@ Selected and unselected navigation samples are actual 2026-10-28 account2
 frames. They distinguish the current 优惠礼包 row from 茗的精选. The 400-diamond
 preview is an actual account1 read-only view that was cancelled, with no purchase.
 
+`current-selected-recommend-shop.png` is an anonymized 1280x720 template canvas
+cropped from the 2026-11-29 current weekly-pack screen. Only the selected 茗的精选
+sidebar row is retained; all other pixels are black. It is used to prove that the
+generic 优惠礼包 matcher does not recognize the selected weekly-pack list and that
+the CN-specific route does.
+
 The zero-preview and zero-confirmation samples use the shared purchase dialog
 from the 2026-10-24 event reward. They test amount/name/control recognition and
 are not evidence of a successful weekly-pack purchase. The weekly pack had
