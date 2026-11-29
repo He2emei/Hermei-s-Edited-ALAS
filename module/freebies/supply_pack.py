@@ -33,6 +33,11 @@ SUPPLY_PACK_CONFIRM_BLUE = Button(
     button={'cn': (702, 482, 878, 541)},
     file={'cn': './assets/cn/freebies/SUPPLY_PACK_CONFIRM_BLUE.png'},
     name='SUPPLY_PACK_CONFIRM_BLUE')
+WEEKLY_FREE_OVERFLOW_CONFIRM = Button(
+    area={'cn': (702, 482, 878, 541)}, color={'cn': (96, 143, 199)},
+    button={'cn': (702, 482, 878, 541)},
+    file={'cn': './assets/cn/freebies/SUPPLY_PACK_CONFIRM_BLUE.png'},
+    name='WEEKLY_FREE_OVERFLOW_CONFIRM')
 CN_WEEKLY_CATEGORY_CHECK = Button(
     area={'cn': (0, 229, 159, 286)}, color={'cn': (92, 181, 231)},
     button={'cn': (0, 229, 159, 286)},
@@ -42,6 +47,10 @@ SUPPLY_PACK_PREVIEW_NAME = (270, 425, 435, 460)
 SUPPLY_PACK_PRICE_AREA = (650, 505, 710, 547)
 SUPPLY_PACK_PRICE_TEXT = (655, 505, 710, 547)
 SUPPLY_PACK_CONFIRM_TEXT = (435, 330, 840, 365)
+WEEKLY_FREE_OVERFLOW_TEXT_FIRST = (350, 300, 935, 350)
+WEEKLY_FREE_OVERFLOW_TEXT_SECOND = (540, 345, 740, 390)
+WEEKLY_FREE_OVERFLOW_FIRST_LINE = '资源已经达到上限，继续会导致部分资源无法领取，是'
+WEEKLY_FREE_OVERFLOW_SECOND_LINE = '否继续？'
 
 
 class SupplyPack(CampaignStatus):
@@ -235,6 +244,72 @@ class SupplyPack(CampaignStatus):
         second = self._confirmation_decision(second_white, second_green, pack_name)
         return first if first is not None and first == second else None
 
+    def _weekly_free_overflow_controls(self):
+        return (self.appear(SUPPLY_PACK_CONFIRM_CANCEL, offset=(10, 10))
+                and self.appear(WEEKLY_FREE_OVERFLOW_CONFIRM, offset=(10, 10)))
+
+    @staticmethod
+    def _normalize_overflow_line(text):
+        return (re.sub(r'\s+', '', str(text)).replace(',', '，')
+                .replace('?', '？').replace('﹖', '？'))
+
+    def _read_weekly_free_overflow(self):
+        """Require the exact resource-limit warning and known controls twice."""
+        if not self._weekly_free_overflow_controls():
+            return False
+        first = (
+            self._normalize_overflow_line(self._ocr_text(
+                WEEKLY_FREE_OVERFLOW_TEXT_FIRST, threshold=180)),
+            self._normalize_overflow_line(self._ocr_text(
+                WEEKLY_FREE_OVERFLOW_TEXT_SECOND, threshold=180)),
+        )
+        self.device.screenshot()
+        if not self._weekly_free_overflow_controls():
+            return False
+        second = (
+            self._normalize_overflow_line(self._ocr_text(
+                WEEKLY_FREE_OVERFLOW_TEXT_FIRST, threshold=180)),
+            self._normalize_overflow_line(self._ocr_text(
+                WEEKLY_FREE_OVERFLOW_TEXT_SECOND, threshold=180)),
+        )
+        expected = (WEEKLY_FREE_OVERFLOW_FIRST_LINE, WEEKLY_FREE_OVERFLOW_SECOND_LINE)
+        return first == expected and second == expected and first == second
+
+    def _weekly_free_overflow_allowed(self, pack_name):
+        config = getattr(self, 'config', None)
+        if (getattr(config, 'SERVER', '') != 'cn' or
+                pack_name != '每周免费礼包'):
+            return False
+        target = getattr(config, 'SupplyPack_DayOfWeek', None)
+        weekday = get_server_weekday()
+        if (isinstance(target, bool) or not isinstance(target, int) or not 0 <= target <= 6 or
+                isinstance(weekday, bool) or not isinstance(weekday, int)):
+            return False
+        return weekday in (5, 6) and weekday >= target
+
+    def _cancel_weekly_free_overflow(self):
+        from module.exception import GamePageUnknownError
+        if not self._weekly_free_overflow_controls():
+            raise GamePageUnknownError('Unknown weekly resource-limit popup; cannot safely cancel')
+        self.device.click(SUPPLY_PACK_CONFIRM_CANCEL)
+        returned_to = {'page': None}
+
+        def returned_to_known_page():
+            if self.weekly_listing_check():
+                returned_to['page'] = 'list'
+                return True
+            if self._preview_controls():
+                returned_to['page'] = 'preview'
+                return True
+            return False
+
+        returned = self._wait_for(returned_to_known_page)
+        if not returned:
+            raise GamePageUnknownError('Could not verify return after cancelling weekly resource warning')
+        if returned_to['page'] == 'preview':
+            self._cancel_pack_preview()
+        return False
+
     def _collect_verified_purchase(self, wait=False):
         from module.exception import GamePageUnknownError
         got_items = self.appear(GET_ITEMS_1, offset=(30, 30)) or self.appear(GET_ITEMS_2, offset=(30, 30))
@@ -298,8 +373,33 @@ class SupplyPack(CampaignStatus):
                 raise GamePageUnknownError('Unknown state after weekly pack purchase click; do not retry')
             return False
         self.device.click(SUPPLY_PACK_CONFIRM_BLUE)
-        if not self._collect_verified_purchase(wait=True):
-            raise GamePageUnknownError('Weekly supply pack result not verified after zero confirmation')
+        overflow_verified = [False]
+
+        def wait_for_zero_confirmation_result():
+            if (self.appear(GET_ITEMS_1, offset=(30, 30))
+                    or self.appear(GET_ITEMS_2, offset=(30, 30))):
+                return True
+            overflow_verified[0] = self._read_weekly_free_overflow()
+            return overflow_verified[0]
+
+        transitioned = self._wait_for(wait_for_zero_confirmation_result)
+        if not transitioned:
+            raise GamePageUnknownError('Unknown state after zero confirmation; do not retry')
+        if self.appear(GET_ITEMS_1, offset=(30, 30)) or self.appear(GET_ITEMS_2, offset=(30, 30)):
+            if not self._collect_verified_purchase():
+                raise GamePageUnknownError('Weekly supply pack result not verified after zero confirmation')
+            return True
+        if not overflow_verified[0]:
+            raise GamePageUnknownError('Unknown weekly resource-limit popup; do not retry')
+        if not self._weekly_free_overflow_allowed(pack_name):
+            return self._cancel_weekly_free_overflow()
+
+        self.device.click(WEEKLY_FREE_OVERFLOW_CONFIRM)
+        if not self._wait_for(lambda: self.appear(GET_ITEMS_1, offset=(30, 30))
+                              or self.appear(GET_ITEMS_2, offset=(30, 30))):
+            raise GamePageUnknownError('Weekly overflow confirmation result unknown; do not retry')
+        if not self._collect_verified_purchase():
+            raise GamePageUnknownError('Weekly supply pack result not verified after overflow confirmation')
         return True
 
     def supply_pack_buy(self, supply_pack, skip_first_screenshot=True):

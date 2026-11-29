@@ -10,6 +10,11 @@ sidebar row is retained; all other pixels are black. It is used to prove that th
 generic 优惠礼包 matcher does not recognize the selected weekly-pack list and that
 the CN-specific route does.
 
+`weekly-overflow-warning-17.png` and `weekly-overflow-warning-18.png` are two
+dialog-only crops from the 2026-11-29 resource-cap warning. Each retains only the
+dialog title, exact warning text, and cancel/confirm controls on a black canvas;
+no store contents, balances, character art, or account frame are included.
+
 The zero-preview and zero-confirmation samples use the shared purchase dialog
 from the 2026-10-24 event reward. They test amount/name/control recognition and
 are not evidence of a successful weekly-pack purchase. The weekly pack had
