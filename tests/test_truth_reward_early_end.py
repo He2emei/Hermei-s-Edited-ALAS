@@ -6,10 +6,12 @@ import numpy as np
 
 from module.combat.auto_search_combat import AutoSearchCombat
 from module.coalition.combat import CoalitionCombat
+from module.coalition.assets import COALITION_REWARD_CONFIRM
 from module.coalition.truth_academy import (
     TRUTH_TOTAL_REWARDS_LEAVE, TRUTH_TOTAL_REWARDS_TITLE, TruthAcademyReader,
 )
 from module.os_ash.assets import BATTLE_STATUS
+from module.exception import CampaignEnd
 
 
 class TruthRewardEarlyEndTests(unittest.TestCase):
@@ -107,6 +109,91 @@ class TruthRewardEarlyEndTests(unittest.TestCase):
             CoalitionCombat.coalition_combat_re_enter(app)
         self.assertLess(calls.index('reward'), calls.index('loading'))
         self.assertNotIn('executing', calls)
+
+    def test_reenter_disables_legacy_confirmation_only_for_current_cn_event(self):
+        for server, event, should_click in (
+                ('cn', 'coalition_20261124', False),
+                ('cn', 'coalition_20251120', True),
+                ('en', 'coalition_20261124', True)):
+            calls = []
+            coalition_checks = [0]
+            def in_coalition():
+                coalition_checks[0] += 1
+                if coalition_checks[0] == 1:
+                    return False
+                return True
+            def appear_then_click(button, **kwargs):
+                if button is COALITION_REWARD_CONFIRM:
+                    calls.append(button)
+                    return True
+                return False
+            app = SimpleNamespace(
+                config=SimpleNamespace(SERVER=server, Campaign_Event=event),
+                device=SimpleNamespace(image=None, screenshot=lambda: None),
+                handle_truth_academy_reward=lambda: False,
+                is_combat_loading=lambda: False,
+                is_combat_executing=lambda: False,
+                in_coalition=in_coalition,
+                appear_then_click=appear_then_click,
+                handle_get_ship=lambda: False,
+                handle_battle_status=lambda: False,
+            )
+
+            class FakeTimer:
+                def __init__(self, *args, **kwargs):
+                    pass
+                def reached(self):
+                    return False
+                def reset(self):
+                    pass
+
+            with patch('module.coalition.combat.Timer', FakeTimer):
+                with self.assertRaises(CampaignEnd):
+                    CoalitionCombat.coalition_combat_re_enter(app)
+            self.assertEqual(COALITION_REWARD_CONFIRM in calls, should_click)
+
+    def test_consumed_truth_reward_change_frame_cannot_use_legacy_fallback(self):
+        calls = []
+        coalition_checks = [0]
+        reward_checks = [0]
+        def in_coalition():
+            coalition_checks[0] += 1
+            if coalition_checks[0] == 1:
+                return False
+            return True
+        def appear_then_click(button, **kwargs):
+            if button is COALITION_REWARD_CONFIRM:
+                calls.append(button)
+                return True
+            return False
+        def handle_reward():
+            reward_checks[0] += 1
+            return reward_checks[0] == 1
+        app = SimpleNamespace(
+            config=SimpleNamespace(SERVER='cn', Campaign_Event='coalition_20261124'),
+            device=SimpleNamespace(image=None, screenshot=lambda: None),
+            handle_truth_academy_reward=handle_reward,
+            is_combat_loading=lambda: False,
+            is_combat_executing=lambda: False,
+            in_coalition=in_coalition,
+            appear_then_click=appear_then_click,
+            handle_get_ship=lambda: False,
+            handle_battle_status=lambda: False,
+        )
+
+        class FakeTimer:
+            def __init__(self, *args, **kwargs):
+                pass
+            def reached(self):
+                return False
+            def reset(self):
+                pass
+
+        with patch('module.coalition.combat.Timer', FakeTimer):
+            with self.assertRaises(CampaignEnd):
+                CoalitionCombat.coalition_combat_re_enter(app)
+        self.assertEqual(reward_checks[0], 3)
+        self.assertNotIn(COALITION_REWARD_CONFIRM, calls)
 
     def test_default_virtual_hook_is_false(self):
         self.assertFalse(AutoSearchCombat.auto_search_combat_early_end(object()))
