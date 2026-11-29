@@ -4,13 +4,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock,patch
 import numpy as np
 from PIL import Image
-from module.freebies.supply_pack import SupplyPack
+from module.freebies.supply_pack import CN_WEEKLY_CATEGORY_CHECK, SupplyPack
 from module.freebies.assets import FREE_SUPPLY_PACK
 
 class WeeklyListingScanTest(unittest.TestCase):
     def manager(self,position=3,target=1):
         manager=object.__new__(SupplyPack)
-        state={'position':position,'page':True,'swipes':[],'clears':0,'clicks':[]}
+        state={'position':position,'page':True,'swipes':[],'clears':0,'clicks':[],'page_checks':[]}
         image=np.zeros((720,1280,3),dtype=np.uint8)
         def refresh():image[180:665,195:1000]=state['position']*40
         def swipe(vector,**kwargs):
@@ -19,7 +19,8 @@ class WeeklyListingScanTest(unittest.TestCase):
             refresh()
         def clear():state['clears']+=1
         manager.device=SimpleNamespace(image=image,screenshot=refresh,swipe_vector=swipe,sleep=lambda _:None,click_record_clear=clear,click=lambda x:state['clicks'].append(x))
-        manager.match_template_color=lambda *a,**k:state['page']
+        manager.config=SimpleNamespace(SERVER='cn')
+        manager.match_template_color=lambda button,*a,**k:state['page_checks'].append(button) or state['page']
         manager.appear=lambda *a,**k:state['position']==target
         refresh()
         return manager,state
@@ -66,5 +67,10 @@ class WeeklyListingScanTest(unittest.TestCase):
         manager,state=self.manager(target=99)
         manager.device.image=np.asarray(Image.open(Path(__file__).parent/'fixtures/supply_pack/current-paid-listing.png').convert('RGB'))
         self.assertIsNone(manager._weekly_free_price_candidate());self.assertEqual(state['clicks'],[])
+    def test_cn_weekly_list_gates_use_selected_category_not_offer_pack_asset(self):
+        manager,state=self.manager(target=99)
+        self.assertFalse(manager._scan_weekly_free_price(max_swipes=0))
+        self.assertTrue(state['page_checks'])
+        self.assertTrue(all(button is CN_WEEKLY_CATEGORY_CHECK for button in state['page_checks']))
 
 if __name__=='__main__':unittest.main()
