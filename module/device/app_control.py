@@ -1,3 +1,5 @@
+import re
+
 from lxml import etree
 
 from module.base.timer import Timer
@@ -7,6 +9,19 @@ from module.device.method.utils import HierarchyButton
 from module.device.method.wsa import WSA
 from module.exception import ScriptError
 from module.logger import logger
+
+
+def _top_resumed_package(dump: str):
+    """Return the package only when dumpsys reports one unambiguous resumed activity."""
+    fields = re.findall(r'^\s*topResumedActivity=.*$', dump, re.MULTILINE)
+    if len(fields) != 1:
+        return None
+    match = re.fullmatch(
+        r'\s*topResumedActivity=ActivityRecord\{[0-9a-fA-F]+ u\d+ '
+        r'([A-Za-z0-9_.]+)/[A-Za-z0-9_.$]+ t\d+\}\s*',
+        fields[0],
+    )
+    return match.group(1) if match else None
 
 
 class AppControl(Adb, WSA, Uiautomator2):
@@ -23,6 +38,11 @@ class AppControl(Adb, WSA, Uiautomator2):
         else:
             package = self.app_current_adb()
         package = package.strip(' \t\r\n')
+        if not self.is_wsa and self.package == 'com.bilibili.azurlane' and package == 'app.lawnchair':
+            first = _top_resumed_package(self.adb_shell(['dumpsys', 'activity', 'activities']))
+            second = _top_resumed_package(self.adb_shell(['dumpsys', 'activity', 'activities']))
+            if first == second == self.package:
+                package = self.package
         return package
 
     def app_is_running(self) -> bool:
