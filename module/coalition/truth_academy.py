@@ -32,7 +32,16 @@ TRUTH_PROCEED = _button('TRUTH_PROCEED', (928, 513, 1228, 582))
 TRUTH_RECOMMEND = _button('TRUTH_RECOMMEND', (759, 223, 833, 291))
 TRUTH_NORMAL_PREP_CHECK = _button('TRUTH_NORMAL_PREP_CHECK', (934, 121, 1064, 157))
 TRUTH_HARD_PREP_CHECK = _button('TRUTH_HARD_PREP_CHECK', (934, 121, 1064, 157))
+TRUTH_SP_PREP_CHECK = _button('TRUTH_SP_PREP_CHECK', (928, 147, 1110, 185))
+TRUTH_SP_PROCEED = _button('TRUTH_SP_PROCEED', (928, 513, 1228, 582))
 TRUTH_EMPTY_SLOT = _button('TRUTH_EMPTY_SLOT', (247, 238, 274, 267))
+
+TRUTH_SP_TEAM_TABS = (
+    Button(area=(63, 149, 174, 185), color=(255, 255, 255), button=(63, 149, 174, 185), name='TRUTH_SP_TEAM_I'),
+    Button(area=(209, 149, 322, 185), color=(255, 255, 255), button=(209, 149, 322, 185), name='TRUTH_SP_TEAM_II'),
+    Button(area=(359, 149, 470, 185), color=(255, 255, 255), button=(359, 149, 470, 185), name='TRUTH_SP_TEAM_III'),
+    Button(area=(509, 149, 620, 185), color=(255, 255, 255), button=(509, 149, 620, 185), name='TRUTH_SP_TEAM_IV'),
+)
 
 TRUTH_LEVEL_ROIS = [
     (269, 219, 292, 239), (357, 219, 380, 239), (445, 219, 468, 239),
@@ -59,13 +68,18 @@ class TruthAcademyReader:
         return button.match(image, offset=0, similarity=similarity)
 
     def read(self, image):
-        """Return ``main``, ``simple_preparation``, or ``unknown``.
+        """Return a verified event page, or ``unknown``.
 
         The input must be a CN 1280x720 RGB image in the format used by ALAS.
         Page recognition requires all anchors for a page to match.
         """
         if image is None or image.shape != (720, 1280, 3):
             return 'unknown'
+
+        sp_prep_anchors = (TRUTH_SP_PREP_CHECK, TRUTH_CLOSE, TRUTH_SP_PROCEED, TRUTH_RECOMMEND)
+        if all(self._matches(image, button) for button in sp_prep_anchors) and \
+                self._read_sp_team_index(image) is not None:
+            return 'sp_preparation'
 
         main_anchors = (
             TRUTH_MAIN_CHECK,
@@ -101,6 +115,8 @@ class TruthAcademyReader:
         page = self.read(image)
         if page == 'simple_preparation':
             return 'single'
+        if page == 'sp_preparation':
+            return 'multi'
         if page not in ('normal_preparation', 'hard_preparation'):
             return 'unknown'
         left = get_color(image, (949, 390, 959, 400))
@@ -113,7 +129,8 @@ class TruthAcademyReader:
 
     def read_fleet_levels(self, image):
         """Return six verified levels/empty slots, or None for ambiguous OCR."""
-        if self.read(image) not in ('simple_preparation', 'normal_preparation', 'hard_preparation'):
+        if self.read(image) not in ('simple_preparation', 'normal_preparation', 'hard_preparation',
+                                    'sp_preparation'):
             return None
         levels = Digit(TRUTH_LEVEL_ROIS, name='TRUTH_FLEET_LEVELS', lang='azur_lane',
                        letter=(214, 232, 255), threshold=128).ocr(image)
@@ -139,6 +156,31 @@ class TruthAcademyReader:
         if not any(result[:3]) or not any(result[3:]):
             return None
         return tuple(result)
+
+    @staticmethod
+    def _read_sp_team_index(image):
+        """Return the sole active SP team tab from its verified background strip."""
+        if image is None or image.shape != (720, 1280, 3):
+            return None
+        origins = (63, 209, 359, 509)
+        active = []
+        inactive = []
+        for index, x in enumerate(origins):
+            r, g, b = get_color(image, (x + 5, 151, x + 16, 157))
+            brightness = (r + g + b) / 3
+            if brightness > 175:
+                active.append(index)
+            elif brightness < 100:
+                inactive.append(index)
+        if len(active) != 1 or len(inactive) != 3:
+            return None
+        return active[0]
+
+    def read_sp_team_index(self, image):
+        """Return active team I-IV only on the fully recognized SP preparation page."""
+        if self.read(image) != 'sp_preparation':
+            return None
+        return self._read_sp_team_index(image)
 
     def read_reward(self, image):
         """Return a settlement type only when title and safe button both match."""
