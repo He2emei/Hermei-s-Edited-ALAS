@@ -11,7 +11,7 @@ from module.ui.assets import BACK_ARROW
 from module.ui.page import page_coalition
 from module.ui.switch import Switch
 from module.coalition.truth_academy import (
-    TruthAcademyReader, TRUTH_EASY, TRUTH_PROCEED, TRUTH_CLOSE,
+    TruthAcademyReader, TRUTH_EASY, TRUTH_PROCEED, TRUTH_CLOSE, TRUTH_SP_TEAM_TABS,
 )
 
 TRUTH_EVENT = 'coalition_20261124'
@@ -447,6 +447,8 @@ class CoalitionUI(Combat):
 
     def _truth_handle_fleet_preparation(self, stage, mode):
         """Validate current page and party; never auto-prepare the fleet."""
+        if stage == 'sp':
+            return self._truth_handle_sp_fleet_preparation(mode)
         if self.config.SERVER != 'cn' or stage not in ('easy', 'normal', 'hard') or mode != 'single':
             raise RequestHumanTakeover('Truth Academy stage/fleet mode is unverified')
         reader = TruthAcademyReader()
@@ -529,11 +531,89 @@ class CoalitionUI(Combat):
 
         raise RequestHumanTakeover('Truth Academy party levels are unreadable or changing')
 
+    def _truth_handle_sp_fleet_preparation(self, mode):
+        """Verify all four existing SP parties without editing or starting them."""
+        if self.config.SERVER != 'cn' or mode != 'multi':
+            raise RequestHumanTakeover('Truth Academy SP stage/fleet mode is unverified')
+        reader = TruthAcademyReader()
+
+        def frame():
+            self.device.screenshot()
+            return self.device.image
+
+        def active_team(image):
+            if reader.read(image) != 'sp_preparation':
+                return None
+            return reader.read_sp_team_index(image)
+
+        def valid_sp_party(levels):
+            return (
+                isinstance(levels, tuple) and len(levels) == 6 and
+                all(type(level) is int and 0 <= level <= 125 for level in levels) and
+                any(level > 0 for level in levels[:3]) and
+                any(level > 0 for level in levels[3:])
+            )
+
+        first, second = frame(), frame()
+        original_a, original_b = active_team(first), active_team(second)
+        if original_a is None or original_a != original_b:
+            raise RequestHumanTakeover('Truth Academy SP preparation tab is unknown or changing')
+        original = original_a
+        current_team = original
+        changed = False
+
+        for team in range(4):
+            if team != current_team:
+                # One native click per destination, then only observe for a
+                # bounded acknowledgement. Never repeat an unacknowledged tap.
+                self.device.click(TRUTH_SP_TEAM_TABS[team])
+                changed = True
+                self.device.sleep(0.2)
+                acknowledged = False
+                for _ in range(4):
+                    image = frame()
+                    observed = active_team(image)
+                    if observed is None:
+                        raise RequestHumanTakeover('Truth Academy SP team-tab acknowledgement is unknown')
+                    if observed == team:
+                        acknowledged = True
+                        current_team = team
+                        break
+                if not acknowledged:
+                    raise RequestHumanTakeover('Truth Academy SP team-tab change was not acknowledged')
+
+            first_party, second_party = frame(), frame()
+            if active_team(first_party) != team or active_team(second_party) != team:
+                raise RequestHumanTakeover('Truth Academy SP party tab changed during validation')
+            levels_a = reader.read_fleet_levels(first_party)
+            levels_b = reader.read_fleet_levels(second_party)
+            if not valid_sp_party(levels_a) or levels_a != levels_b:
+                raise RequestHumanTakeover('Truth Academy SP party is empty, unreadable, or changing')
+
+        if current_team != original:
+            self.device.click(TRUTH_SP_TEAM_TABS[original])
+            changed = True
+            self.device.sleep(0.2)
+            restored = False
+            for _ in range(4):
+                image = frame()
+                observed = active_team(image)
+                if observed is None:
+                    raise RequestHumanTakeover('Truth Academy SP original-tab restoration is unknown')
+                if observed == original:
+                    restored = True
+                    current_team = original
+                    break
+            if not restored:
+                raise RequestHumanTakeover('Truth Academy SP original tab was not restored')
+
+        return changed
+
     def _truth_academy_map_exit(self):
         """Bounded exit using only verified battle/preparation/main pages."""
         reader = TruthAcademyReader()
         deadline = time.monotonic() + 10
-        prep_pages = ('simple_preparation', 'normal_preparation', 'hard_preparation')
+        prep_pages = ('simple_preparation', 'normal_preparation', 'hard_preparation', 'sp_preparation')
         first_frame = True
         last_click_at = None
         transition_until = None
