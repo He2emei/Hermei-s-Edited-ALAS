@@ -1,6 +1,7 @@
 """Daily CN first-floor submarine maintenance; resting ships are never edited."""
 from datetime import datetime
 from pathlib import Path
+import re
 
 import cv2
 
@@ -11,7 +12,7 @@ from module.equipment.assets import EQUIPMENT_OPEN
 from module.exception import RequestHumanTakeover
 from module.logger import logger
 from module.ocr.ocr import Ocr, Digit, DigitCounter
-from module.os.training_ui import TrainingShipInspector, point_button, catalog_name, dock_card_lock
+from module.os.training_ui import TrainingShipInspector, point_button, catalog_name, dock_card_lock, CATALOG
 from module.retire.card_geometry import dock_cards
 from module.retire.dock import DOCK_SCROLL, OCR_DOCK_SELECTED
 from module.retire.assets import DOCK_CHECK
@@ -316,6 +317,52 @@ class DormTraining(TrainingShipInspector):
                 # use that independent reading to resolve prefix-strip errors.
                 levels = [value if 100 <= value <= 125 else old
                           for old, value in zip(levels, numeric_levels)]
+            # A small set of U-number submarine labels can be clipped by both
+            # existing name crops. Only accept a short name that is in the
+            # catalog as a submarine, and only when both standard reads are
+            # unknown. Re-read the centered label on two fresh frames while
+            # requiring the card geometry and independently read level to stay
+            # fixed; this is deliberately not a fuzzy alias.
+            target_data = CATALOG.get(target.name) if target else None
+            if target and re.fullmatch(r'U-\d{1,4}', target.name) and \
+                    target_data and target_data.get('type') in (8, 17):
+                full_known = [catalog_name(t) for t in texts]
+                narrow_known = [catalog_name(t) for t in narrow]
+                for index, card in enumerate(cards):
+                    if visible[index] is not None or full_known[index] is not None or narrow_known[index] is not None:
+                        continue
+                    if levels[index] != target.level:
+                        continue
+                    stable = True
+                    for _ in range(2):
+                        self.device.screenshot()
+                        fresh_cards = dock_cards(self.device.image)
+                        same = next((b for b in fresh_cards if b.area == card.area), None)
+                        if same is None:
+                            stable = False
+                            break
+                        full_check = Ocr([(same.area[0], same.area[1]+164,
+                                           same.area[2], same.area[1]+189)],
+                                         lang='cnocr', name='DormSelectionStableFullName').ocr(self.device.image)
+                        narrow_check = Ocr([(same.area[0], same.area[1]+166,
+                                             same.area[2], same.area[1]+184)],
+                                           lang='cnocr', name='DormSelectionStableNarrowName').ocr(self.device.image)
+                        centered = Ocr([(same.area[0]+35, same.area[1]+166,
+                                         same.area[2]-30, same.area[1]+184)],
+                                       lang='cnocr', name='DormSelectionCenteredUName').ocr(self.device.image)
+                        full_value = catalog_name(full_check) if isinstance(full_check, str) else None
+                        narrow_value = catalog_name(narrow_check) if isinstance(narrow_check, str) else None
+                        centered_name = catalog_name(centered) if isinstance(centered, str) else None
+                        check_level = LevelOcr([(same.area[0]+77, same.area[1]+5,
+                                                 same.area[2], same.area[1]+27)],
+                                               name='DormSelectionCenteredUStableLevel').ocr(self.device.image)
+                        if (full_value not in (None, target.name) or
+                                narrow_value not in (None, target.name) or
+                                centered_name != target.name or check_level != target.level):
+                            stable = False
+                            break
+                    if stable:
+                        return card
             fresh = {n for n in visible if n} - names
             if fresh:
                 self.device.click_record_clear()

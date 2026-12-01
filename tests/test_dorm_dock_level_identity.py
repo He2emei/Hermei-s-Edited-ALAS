@@ -76,6 +76,49 @@ class DormDockLevelIdentityTests(unittest.TestCase):
         self.assertIs(result, card)
         self.assertEqual(digit.call_args_list[-1][0][0], [(1145, 307, 1219, 332)])
 
+    def test_catalogued_u_submarine_uses_two_centered_reads_when_both_names_unknown(self):
+        card = SimpleNamespace(area=(916, 303, 1054, 507))
+        app = DormTraining.__new__(DormTraining)
+        app.device = Mock(image=np.zeros((720, 1280, 3), dtype=np.uint8))
+        unknown = Mock(ocr=Mock(return_value=['U-555_']))
+        narrow_unknown = Mock(ocr=Mock(return_value=['Ul-5.5 6']))
+        centered = Mock(ocr=Mock(return_value='U-556'))
+        with patch('module.dorm.training.dock_cards', side_effect=[[card], [card], [card]]), \
+                patch('module.dorm.training.Ocr', side_effect=[
+                    unknown, narrow_unknown,
+                    Mock(ocr=Mock(return_value='U-555_')),
+                    Mock(ocr=Mock(return_value='Ul-5.5 6')), centered,
+                    Mock(ocr=Mock(return_value='U-555_')),
+                    Mock(ocr=Mock(return_value='Ul-5.5 6')), centered,
+                ]) as ocr, \
+                patch('module.dorm.training.LevelOcr', side_effect=[
+                    Mock(ocr=Mock(return_value=[115])),
+                    Mock(ocr=Mock(return_value=115)),
+                    Mock(ocr=Mock(return_value=115)),
+                ]), \
+                patch('module.dorm.training.Digit', return_value=Mock(ocr=Mock(return_value=[115]))):
+            with patch('module.dorm.training.DORM_SCROLL') as scroll:
+                scroll.at_bottom.return_value = True
+                result = app._scan_selection(SimpleNamespace(name='U-556', level=115))
+        self.assertIs(result, card)
+        self.assertEqual(ocr.call_args_list[-1][0][0], [(951, 469, 1024, 487)])
+
+    def test_catalogued_u_fallback_does_not_override_a_known_conflicting_name(self):
+        card = SimpleNamespace(area=(916, 303, 1054, 507))
+        app = DormTraining.__new__(DormTraining)
+        app.device = Mock(image=np.zeros((720, 1280, 3), dtype=np.uint8))
+        with patch('module.dorm.training.dock_cards', return_value=[card]), \
+                patch('module.dorm.training.Ocr', side_effect=[
+                    Mock(ocr=Mock(return_value=['U-410'])),
+                    Mock(ocr=Mock(return_value=['U-410'])),
+                ]), \
+                patch('module.dorm.training.LevelOcr', return_value=Mock(ocr=Mock(return_value=[115]))), \
+                patch('module.dorm.training.Digit', return_value=Mock(ocr=Mock(return_value=[115]))):
+            with patch('module.dorm.training.DORM_SCROLL') as scroll:
+                scroll.at_bottom.return_value = True
+                with self.assertRaisesRegex(RequestHumanTakeover, 'Submarine not available'):
+                    app._scan_selection(SimpleNamespace(name='U-556', level=115))
+
     def test_expanded_read_does_not_promote_real_level_10_to_110(self):
         card = SimpleNamespace(area=(1081, 303, 1219, 507))
         app = DormTraining.__new__(DormTraining)
