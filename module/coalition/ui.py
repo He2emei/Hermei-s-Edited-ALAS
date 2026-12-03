@@ -587,7 +587,25 @@ class CoalitionUI(Combat):
                 raise RequestHumanTakeover('Truth Academy SP party tab changed during validation')
             levels_a = reader.read_fleet_levels(first_party)
             levels_b = reader.read_fleet_levels(second_party)
-            if not valid_sp_party(levels_a) or levels_a != levels_b:
+            if valid_sp_party(levels_a) and levels_a == levels_b:
+                continue
+
+            # OCR can catch a transient animation frame. Retry only by reading
+            # the already selected team; never click again or infer a level.
+            previous = levels_b
+            stable = False
+            for _ in range(2):
+                time.sleep(0.3)
+                image = frame()
+                if active_team(image) != team:
+                    raise RequestHumanTakeover(
+                        'Truth Academy SP party tab changed during OCR retry')
+                current = reader.read_fleet_levels(image)
+                if valid_sp_party(previous) and valid_sp_party(current) and previous == current:
+                    stable = True
+                    break
+                previous = current
+            if not stable:
                 raise RequestHumanTakeover('Truth Academy SP party is empty, unreadable, or changing')
 
         if current_team != original:
