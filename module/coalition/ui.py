@@ -11,8 +11,10 @@ from module.ui.assets import BACK_ARROW
 from module.ui.page import page_coalition
 from module.ui.switch import Switch
 from module.coalition.truth_academy import (
-    TruthAcademyReader, TRUTH_EASY, TRUTH_PROCEED, TRUTH_CLOSE, TRUTH_SP_TEAM_TABS,
+    TruthAcademyReader, TruthHomeShortcutReader, TRUTH_EASY, TRUTH_PROCEED,
+    TRUTH_CLOSE, TRUTH_MAIN_ENTRANCE, TRUTH_SP_TEAM_TABS,
 )
+from module.ui.page import page_coalition_truth
 
 TRUTH_EVENT = 'coalition_20261124'
 TRUTH_SELECT_SINGLE = Button(area=(964, 384, 1056, 407), color=(54, 68, 96),
@@ -79,6 +81,40 @@ class VeritasSwitch(Switch):
 
 
 class CoalitionUI(Combat):
+    def ui_goto_coalition(self):
+        if self.config.SERVER != 'cn' or self.config.Campaign_Event != TRUTH_EVENT:
+            return super().ui_goto_coalition()
+
+        if self.ui_page_appear(page_coalition_truth):
+            logger.info('Already at Truth Academy main page')
+            return False
+
+        self.ui_goto_main()
+        reader = TruthHomeShortcutReader()
+        confirmed = 0
+        for _ in range(4):
+            self.device.screenshot()
+            if reader.read(self.device.image):
+                confirmed += 1
+                if confirmed == 2:
+                    break
+            else:
+                confirmed = 0
+        if confirmed < 2:
+            raise RequestHumanTakeover('Truth Academy home shortcut is missing or unverified')
+
+        self.device.click(TRUTH_MAIN_ENTRANCE)
+        for _ in range(20):
+            self.device.screenshot()
+            page = TruthAcademyReader().read(self.device.image)
+            if page == 'main':
+                logger.info('Page arrive: Truth Academy main')
+                return True
+            if page != 'unknown':
+                raise RequestHumanTakeover('Truth Academy shortcut opened an unexpected page')
+            self.device.sleep(0.5)
+        raise RequestHumanTakeover('Truth Academy main page did not appear after shortcut entry')
+
     def in_coalition(self):
         # The same as raid
         if self.config.SERVER == 'cn' and self.config.Campaign_Event == TRUTH_EVENT:

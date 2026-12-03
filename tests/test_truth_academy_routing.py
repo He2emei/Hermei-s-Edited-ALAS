@@ -6,7 +6,6 @@ from module.campaign.campaign_event import CampaignEvent
 from module.coalition.assets import VERITAS_COALITION_CHECK
 from module.coalition.coalition import Coalition
 from module.exception import ScriptError
-from module.ui.assets import CAMPAIGN_MENU_GOTO_EVENT
 from module.ui.page import (
     page_campaign_menu, page_coalition, page_coalition_truth, page_main,
 )
@@ -26,10 +25,9 @@ def campaign_event(server='cn', event=EVENT, current=None, available=True):
 
 
 class TruthAcademyRoutingTest(unittest.TestCase):
-    def test_page_uses_truth_check_home_and_original_campaign_entry(self):
+    def test_truth_page_uses_its_identity_and_home_exit(self):
         self.assertIs(page_coalition_truth.check_button, TRUTH_MAIN_CHECK)
         self.assertIs(page_coalition_truth.links[page_main], TRUTH_HOME)
-        self.assertIs(page_campaign_menu.links[page_coalition_truth], CAMPAIGN_MENU_GOTO_EVENT)
         self.assertIs(page_coalition.check_button, VERITAS_COALITION_CHECK)
 
     def test_native_page_scan_skips_cn_only_assets_for_foreign_servers(self):
