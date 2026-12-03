@@ -20,6 +20,9 @@ def _button(name, area, color=(255, 255, 255), click_area=None):
 # Main event page anchors
 TRUTH_MAIN_CHECK = _button('TRUTH_MAIN_CHECK', (118, 34, 392, 111))
 TRUTH_HOME = _button('TRUTH_HOME', (1192, 27, 1257, 104))
+TRUTH_MAIN_ENTRANCE = _button(
+    'TRUTH_MAIN_ENTRANCE', (1018, 355, 1106, 418),
+    click_area=(1018, 355, 1106, 418))
 TRUTH_EASY = _button('TRUTH_EASY', (155, 276, 213, 311))
 TRUTH_BATTLE_STORY_SELECTOR = _button('TRUTH_BATTLE_STORY_SELECTOR', (163, 618, 212, 680))
 TRUTH_PT_ENTRY = _button('TRUTH_PT_ENTRY', (1110, 181, 1279, 253))
@@ -200,3 +203,18 @@ class TruthAcademyReader:
         if battle_result:
             return 'battle_result'
         return 'total_rewards'
+
+
+class TruthHomeShortcutReader:
+    """Recognize the CN main home and its dedicated Truth Academy shortcut."""
+
+    @staticmethod
+    def read(image):
+        if image is None or image.shape != (720, 1280, 3):
+            return False
+
+        from module.ui.page import page_main_white
+        return (
+            page_main_white.check_button.match(image, offset=0, similarity=0.9) and
+            TRUTH_MAIN_ENTRANCE.match(image, offset=0, similarity=0.9)
+        )
