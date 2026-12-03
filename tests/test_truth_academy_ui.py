@@ -184,13 +184,18 @@ class FakeDevice:
 
 
 class FakeSpReader:
-    def __init__(self, parties, changing_team=None):
+    def __init__(self, parties, changing_team=None, level_sequences=None, page_sequence=None):
         self.parties = parties
         self.changing_team = changing_team
+        self.level_sequences = level_sequences or {}
+        self.page_sequence = page_sequence or {}
         self.party_reads = {}
+        self.page_reads = 0
 
     def read(self, image):
-        return 'sp_preparation'
+        index = self.page_reads
+        self.page_reads += 1
+        return self.page_sequence.get(index, 'sp_preparation')
 
     def read_sp_team_index(self, image):
         index = int(image[0, 0, 0])
@@ -200,23 +205,29 @@ class FakeSpReader:
         team = int(image[0, 0, 0])
         count = self.party_reads.get(team, 0)
         self.party_reads[team] = count + 1
+        if team in self.level_sequences:
+            sequence = self.level_sequences[team]
+            return sequence[min(count, len(sequence) - 1)]
         levels = self.parties[team]
-        if team == self.changing_team and count == 1:
+        if team == self.changing_team and count >= 1:
             return (125, 125, 125, 0, 0, 0)
         return levels
 
 
 class FakeSpDevice:
-    def __init__(self, start=0, ignore_clicks=False):
+    def __init__(self, start=0, ignore_clicks=False, change_on_screenshot=None):
         self.active = start
         self.ignore_clicks = ignore_clicks
+        self.change_on_screenshot = change_on_screenshot or {}
         self.image = np.full((720, 1280, 3), start, dtype=np.uint8)
         self.clicks = []
         self.screenshot_count = 0
 
     def screenshot(self):
-        self.image = np.full((720, 1280, 3), self.active, dtype=np.uint8)
         self.screenshot_count += 1
+        if self.screenshot_count in self.change_on_screenshot:
+            self.active = self.change_on_screenshot[self.screenshot_count]
+        self.image = np.full((720, 1280, 3), self.active, dtype=np.uint8)
 
     def click(self, button):
         from module.base.button import Button
@@ -341,8 +352,9 @@ class TestTruthAcademyFleetSafety(unittest.TestCase):
         obj.sp_parties = parties or [(125, 125, 125, 125, 125, 125)] * 4
         return obj
 
-    def run_sp(self, obj, changing_team=None):
-        reader = FakeSpReader(obj.sp_parties, changing_team=changing_team)
+    def run_sp(self, obj, changing_team=None, level_sequences=None, page_sequence=None):
+        reader = FakeSpReader(obj.sp_parties, changing_team=changing_team,
+                              level_sequences=level_sequences, page_sequence=page_sequence)
         with patch.object(ui, 'TruthAcademyReader', return_value=reader):
             return obj._truth_handle_fleet_preparation('sp', 'multi')
 
@@ -358,6 +370,7 @@ class TestTruthAcademyFleetSafety(unittest.TestCase):
             'TRUTH_SP_TEAM_I', 'TRUTH_SP_TEAM_II', 'TRUTH_SP_TEAM_III',
             'TRUTH_SP_TEAM_IV', 'TRUTH_SP_TEAM_III',
         ])
+        self.assertEqual(obj.device.screenshot_count, 15)
 
     def test_sp_restores_each_possible_initial_tab(self):
         for start in range(4):
@@ -374,6 +387,41 @@ class TestTruthAcademyFleetSafety(unittest.TestCase):
         obj = self.make_sp_ui()
         with self.assertRaises(RequestHumanTakeover):
             self.run_sp(obj, changing_team=0)
+
+    def test_sp_transient_ocr_recovers_only_after_two_consecutive_stable_reads(self):
+        stable = (125, 125, 125, 125, 125, 120)
+        transient = (125, 125, 25, 125, 125, 120)
+        obj = self.make_sp_ui(start=0)
+        with patch('module.coalition.ui.time.sleep') as sleep:
+            self.assertTrue(self.run_sp(obj, level_sequences={1: [stable, transient, stable, stable]}))
+        self.assertEqual(obj.device.clicks, [
+            'TRUTH_SP_TEAM_II', 'TRUTH_SP_TEAM_III', 'TRUTH_SP_TEAM_IV', 'TRUTH_SP_TEAM_I',
+        ])
+        self.assertEqual(obj.device.active, 0)
+        self.assertEqual(obj.device.screenshot_count, 16)
+        self.assertEqual(sleep.call_args_list, [unittest.mock.call(0.3), unittest.mock.call(0.3)])
+
+    def test_sp_unstable_invalid_and_changed_state_during_retry_fail_closed(self):
+        stable = (125, 125, 125, 125, 125, 120)
+        transient = (125, 125, 25, 125, 125, 120)
+        for sequence in ([stable, transient, stable, transient], [stable, None, None, stable]):
+            obj = self.make_sp_ui(start=0)
+            with self.subTest(sequence=sequence), patch('module.coalition.ui.time.sleep'):
+                with self.assertRaisesRegex(RequestHumanTakeover, 'empty, unreadable, or changing'):
+                    self.run_sp(obj, level_sequences={1: sequence})
+                self.assertEqual(obj.device.clicks, ['TRUTH_SP_TEAM_II'])
+        obj = self.make_sp_ui(start=0)
+        obj.device.change_on_screenshot = {8: 2}
+        with patch('module.coalition.ui.time.sleep'):
+            with self.assertRaisesRegex(RequestHumanTakeover, 'tab changed during OCR retry'):
+                self.run_sp(obj, level_sequences={1: [stable, transient, stable, stable]})
+        self.assertEqual(obj.device.clicks, ['TRUTH_SP_TEAM_II'])
+        obj = self.make_sp_ui(start=0)
+        with patch('module.coalition.ui.time.sleep'):
+            with self.assertRaisesRegex(RequestHumanTakeover, 'party tab changed during OCR retry'):
+                self.run_sp(obj, level_sequences={1: [stable, transient, stable, stable]},
+                            page_sequence={7: 'unknown'})
+        self.assertEqual(obj.device.clicks, ['TRUTH_SP_TEAM_II'])
 
     def test_sp_unacknowledged_tab_click_is_bounded(self):
         obj = self.make_sp_ui(start=0, ignore_clicks=True)

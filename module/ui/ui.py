@@ -1,3 +1,5 @@
+import time
+
 from module.base.button import Button
 from module.base.decorator import run_once
 from module.base.timer import Timer
@@ -37,7 +39,7 @@ class UI(InfoHandler):
             interval:
         """
         if page is page_coalition_truth:
-            if self.config.SERVER != 'cn':
+            if getattr(self.config, 'SERVER', None) != 'cn':
                 return False
             from module.coalition.truth_academy import TruthAcademyReader
             return TruthAcademyReader().read(self.device.image) == 'main'
@@ -188,6 +190,8 @@ class UI(InfoHandler):
         strategic_popup_timer = Timer(2)
 
         timeout = Timer(10, count=20).start()
+        truth_prep_attempts = 0
+        truth_prep_last_close = None
         while 1:
             if skip_first_screenshot:
                 skip_first_screenshot = False
@@ -212,6 +216,35 @@ class UI(InfoHandler):
 
             # Unknown page but able to handle
             logger.info("Unknown ui page")
+            # Truth Academy preparation screens have no Page check button. Only
+            # dismiss one after two fresh, identical positive CN classifications.
+            if getattr(self.config, 'SERVER', None) == 'cn':
+                from module.coalition.truth_academy import TRUTH_CLOSE, TruthAcademyReader
+                prep_pages = ('simple_preparation', 'normal_preparation',
+                              'hard_preparation', 'sp_preparation')
+                reader = TruthAcademyReader()
+                first = reader.read(getattr(self.device, 'image', None))
+                if first in prep_pages:
+                    command = getattr(getattr(self.config, 'task', None), 'command', '')
+                    if command == 'OpsiCrossMonth':
+                        raise RequestHumanTakeover(
+                            'Overdue OpsiCrossMonth cannot confirm the old Operation Siren '
+                            'map while Truth Academy preparation is open; return to the old '
+                            'map or use SkipPendingCatchUp only after confirming old-month work.'
+                        )
+                    if (reader.read(self.device.screenshot()) == first
+                            and reader.read(self.device.screenshot()) == first):
+                        if truth_prep_attempts >= 3:
+                            raise RequestHumanTakeover(
+                                'Truth Academy preparation remained open after three safe '
+                                'close attempts; refusing to continue from an unknown page.'
+                            )
+                        now = time.monotonic()
+                        if truth_prep_last_close is None or now - truth_prep_last_close >= 2:
+                            self.device.click(TRUTH_CLOSE)
+                            truth_prep_attempts += 1
+                            truth_prep_last_close = now
+                        continue
             # A worker can be stopped while the strategic-search settings
             # popup is open. Only dismiss it when both its native title and
             # native cancel button (template plus color) are present.
@@ -291,7 +324,7 @@ class UI(InfoHandler):
         logger.warning("Unknown ui page")
         logger.attr("EMULATOR__SCREENSHOT_METHOD", self.config.Emulator_ScreenshotMethod)
         logger.attr("EMULATOR__CONTROL_METHOD", self.config.Emulator_ControlMethod)
-        logger.attr("SERVER", self.config.SERVER)
+        logger.attr("SERVER", getattr(self.config, 'SERVER', None))
         logger.warning("Starting from current page is not supported")
         logger.warning(f"Supported page: {[str(page) for page in Page.iter_pages()]}")
         logger.warning('Supported page: Any page with a "HOME" button on the upper-right')
