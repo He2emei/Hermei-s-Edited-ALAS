@@ -2,13 +2,17 @@ import unittest
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
 
 import module.config.server as server
 from module.event.fleet_source import EventFleetNameOcr, EventFleetSource, normalize_ship_name
+from module.event.fleet_source import (
+    FLEET_HEADER_PREFIX, FLEET_HEADER_PREFIX_AREA, FLEET_NUMBER_FALLBACK_AREA,
+    FleetIndexOcr,
+)
 from module.exception import RequestHumanTakeover
 from module.ocr.ocr import Ocr
 from module.retire.card_geometry import dock_cards
@@ -18,6 +22,8 @@ FIXTURE = Path(__file__).parent / 'fixtures' / 'event_fleet' / 'source-alas5.png
 PINK_NAME_FIXTURE = Path(__file__).parent / 'fixtures' / 'event_fleet' / 'source-alas2-c1.png'
 DOCK_FIXTURE = Path(__file__).parent / 'fixtures' / 'event_fleet' / 'dock-calibration.png'
 DETAIL_FIXTURE = Path(__file__).parent / 'fixtures' / 'event_fleet' / 'detail-calibration.png'
+CURRENT_FLEET_FIXTURE = Path(__file__).resolve().parents[2] / 'code_workflow' / 'docs' / \
+    'evidence' / '2026-12-04-6a59b0d5' / 'current.png'
 
 
 class EventFleetSourceTest(unittest.TestCase):
@@ -125,9 +131,129 @@ class EventFleetSourceTest(unittest.TestCase):
         image = cv2.imread(str(FIXTURE), cv2.IMREAD_COLOR)
         image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
         source = object.__new__(EventFleetSource)
+        source.config = SimpleNamespace(SERVER='cn')
         source.device = SimpleNamespace(image=image)
 
         self.assertEqual(source._read_selected_fleet(), 5)
+
+    def test_anonymous_upper_fleet_prefix_asset_matches_its_native_crop(self):
+        from module.ui.page import page_fleet
+
+        self.assertEqual(FLEET_NUMBER_FALLBACK_AREA, (955, 118, 986, 165))
+        image = np.zeros((720, 1280, 3), dtype='uint8')
+        for button in (page_fleet.check_button, FLEET_HEADER_PREFIX):
+            button.ensure_template()
+            x1, y1, x2, y2 = button.area
+            image[y1:y2, x1:x2] = button.image
+
+        self.assertTrue(FLEET_HEADER_PREFIX.match(image, offset=0, similarity=0.9))
+        image[FLEET_HEADER_PREFIX_AREA[1]:FLEET_HEADER_PREFIX_AREA[3],
+              FLEET_HEADER_PREFIX_AREA[0]:FLEET_HEADER_PREFIX_AREA[2]] = 0
+        self.assertFalse(FLEET_HEADER_PREFIX.match(image, offset=0, similarity=0.9))
+
+    def test_public_header_fixture_reads_selected_fleet_with_real_ocr_and_page_gate(self):
+        from module.ui.page import page_fleet
+        from module.ui.ui import UI
+
+        header = cv2.imread(str(FIXTURE.parent / 'selected-fleet-header.png'), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(header)
+        self.assertEqual(header.shape[:2], (47, 91))
+        header = cv2.cvtColor(header, cv2.COLOR_BGR2RGB)
+
+        image = np.zeros((720, 1280, 3), dtype='uint8')
+        page_fleet.check_button.ensure_template()
+        x1, y1, x2, y2 = page_fleet.check_button.area
+        image[y1:y2, x1:x2] = page_fleet.check_button.image
+        image[118:165, 895:986] = header
+
+        source = object.__new__(EventFleetSource)
+        source.config = SimpleNamespace(SERVER='cn')
+
+        class Device:
+            def __init__(self):
+                self.image = image
+                self.screenshots = 0
+
+            def screenshot(self):
+                self.screenshots += 1
+                self.image = image.copy()
+
+        source.device = Device()
+        source.appear = lambda button, **kwargs: button.match(
+            source.device.image, offset=kwargs.get('offset', 30))
+        source.ui_page_appear = lambda page: UI.ui_page_appear(source, page)
+
+        old_server = server.server
+        server.server = 'cn'
+        try:
+            self.assertEqual(source._read_selected_fleet(), 1)
+        finally:
+            server.server = old_server
+        self.assertEqual(source.device.screenshots, 2)
+
+    @unittest.skipUnless(CURRENT_FLEET_FIXTURE.exists(), 'private fleet frame unavailable')
+    def test_private_fleet_frame_uses_two_fresh_verified_upper_reads(self):
+        image = cv2.imread(str(CURRENT_FLEET_FIXTURE), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(image)
+        image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        source = object.__new__(EventFleetSource)
+        source.config = SimpleNamespace(SERVER='cn')
+
+        class Device:
+            def __init__(self):
+                self.image = image
+                self.screenshots = 0
+
+            def screenshot(self):
+                self.screenshots += 1
+                self.image = image.copy()
+
+        source.device = Device()
+        source.appear = lambda button, **kwargs: button.match(
+            source.device.image, offset=kwargs.get('offset', 30))
+
+        from module.ui.ui import UI
+        source.ui_page_appear = lambda page: UI.ui_page_appear(source, page)
+        old_server = server.server
+        server.server = 'cn'
+        try:
+            self.assertEqual(source._read_selected_fleet(), 1)
+        finally:
+            server.server = old_server
+        self.assertEqual(source.device.screenshots, 2)
+
+    def test_upper_fallback_rejects_missing_prefix_non_cn_bad_digits_and_conflicts(self):
+        source = object.__new__(EventFleetSource)
+        source.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype='uint8'),
+                                        screenshot=Mock())
+        source.ui_page_appear = Mock(return_value=True)
+        old_server = server.server
+        try:
+            server.server = 'en'
+            with patch.object(FLEET_HEADER_PREFIX, 'match') as header_match:
+                self.assertIsNone(source._read_selected_fleet_fallback())
+                header_match.assert_not_called()
+
+            server.server = 'cn'
+            source.ui_page_appear.return_value = False
+            with patch.object(FLEET_HEADER_PREFIX, 'match') as header_match, \
+                    patch.object(FleetIndexOcr, 'ocr') as digit_ocr:
+                self.assertIsNone(source._read_selected_fleet_fallback())
+                header_match.assert_not_called()
+                digit_ocr.assert_not_called()
+
+            source.ui_page_appear.return_value = True
+            with patch.object(FLEET_HEADER_PREFIX, 'match', return_value=False), \
+                    patch.object(FleetIndexOcr, 'ocr') as digit_ocr:
+                self.assertIsNone(source._read_selected_fleet_fallback())
+                digit_ocr.assert_not_called()
+
+            with patch.object(FLEET_HEADER_PREFIX, 'match', return_value=True):
+                for readings in (('7', '7'), ('12', '12'), ('1', '2'), ('', '')):
+                    with patch.object(FleetIndexOcr, 'ocr', side_effect=readings):
+                        self.assertIsNone(source._read_selected_fleet_fallback())
+        finally:
+            server.server = old_server
 
     def test_real_fixture_ocr_reads_pink_first_name_and_levels(self):
         image = cv2.imread(str(PINK_NAME_FIXTURE), cv2.IMREAD_COLOR)

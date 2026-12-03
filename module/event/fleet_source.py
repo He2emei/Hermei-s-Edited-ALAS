@@ -17,11 +17,18 @@ FLEET_SELECTOR_CLICK = (220, 622)
 FLEET_SELECTOR_X = 245
 FLEET_SELECTOR_FIRST_Y = 607
 FLEET_SELECTOR_DELTA_Y = 54
-# The formation details overlay can cover the upper fleet number. This label
-# remains visible in both formation and details modes.
+# Retain the legacy lower-label reads before trying the verified header number.
 FLEET_NUMBER_AREA = (145, 650, 355, 705)
-FLEET_NUMBER_FALLBACK_AREA = (270, 650, 355, 705)
+FLEET_NUMBER_LEGACY_FALLBACK_AREA = (270, 650, 355, 705)
+FLEET_NUMBER_FALLBACK_AREA = (955, 118, 986, 165)
+FLEET_HEADER_PREFIX_AREA = (895, 126, 959, 158)
 DETAILS_TOGGLE_CLICK = (950, 668)
+FLEET_HEADER_PREFIX = Button(
+    area=FLEET_HEADER_PREFIX_AREA,
+    color=(0, 0, 0),
+    button=FLEET_HEADER_PREFIX_AREA,
+    file='./assets/cn/event_fleet/FLEET_HEADER_PREFIX.png',
+)
 
 CARD_X = (62, 248, 435, 686, 873, 1059)
 CARD_WIDTH = 156
@@ -83,15 +90,41 @@ class EventFleetSource(Dock):
         for area, alphabet in (
                 (FLEET_NUMBER_AREA, '123456'),
                 (FLEET_NUMBER_AREA, None),
-                (FLEET_NUMBER_FALLBACK_AREA, '123456'),
-                (FLEET_NUMBER_FALLBACK_AREA, None)):
+                (FLEET_NUMBER_LEGACY_FALLBACK_AREA, '123456'),
+                (FLEET_NUMBER_LEGACY_FALLBACK_AREA, None)):
             raw = FleetIndexOcr([area], lang='cnocr', alphabet=alphabet,
                                 name='EventFleetSourceSelectedFleet').ocr(self.device.image)
             value = raw[0] if isinstance(raw, list) else raw
             matches = re.findall(r'[1-6]', str(value or ''))
             if len(matches) == 1:
                 return int(matches[0])
-        return None
+        return self._read_selected_fleet_fallback()
+
+    def _read_selected_fleet_fallback(self):
+        """Use the upper number only on two fresh, positively verified CN fleet frames."""
+        if server.server != 'cn':
+            return None
+
+        values = []
+        for _ in range(2):
+            self.device.screenshot()
+            image = getattr(self.device, 'image', None)
+            if image is None or image.shape != (720, 1280, 3):
+                return None
+            if not self.ui_page_appear(page_fleet) or not FLEET_HEADER_PREFIX.match(
+                    image, offset=0, similarity=0.9):
+                return None
+
+            raw = FleetIndexOcr(
+                [FLEET_NUMBER_FALLBACK_AREA], lang='azur_lane', alphabet='123456',
+                name='EventFleetSourceUpperFleetIndex',
+            ).ocr(image)
+            value = raw[0] if isinstance(raw, list) and len(raw) == 1 else raw
+            if not isinstance(value, str) or len(value) != 1 or value not in '123456':
+                return None
+            values.append(int(value))
+
+        return values[0] if values[0] == values[1] else None
 
     @staticmethod
     def _fleet_choice_point(fleet_index):
