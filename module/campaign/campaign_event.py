@@ -11,7 +11,18 @@ from module.ui.page import page_campaign_menu, page_coalition, page_coalition_tr
 from module.war_archives.assets import WAR_ARCHIVES_CAMPAIGN_CHECK
 
 
+TRUTH_COALITION_EVENT = 'coalition_20261124'
+AMAHARA_RERUN_EVENT = 'event_20250912_cn'
+
+
 class CampaignEvent(CampaignStatus):
+    def _truth_event_coexist(self, event_folder, coalition_folder):
+        return (
+            self.config.SERVER == 'cn' and
+            event_folder == AMAHARA_RERUN_EVENT and
+            coalition_folder == TRUTH_COALITION_EVENT
+        )
+
     def _reset_gems_farming(self, tasks):
         """
         Reset GemsFarming to 2-4 when event is over
@@ -214,6 +225,17 @@ class CampaignEvent(CampaignStatus):
 
         tasks = RAIDS + COALITIONS + MARITIME_ESCORTS
         tasks = [t for t in tasks if self.config.is_task_enabled(t)]
+        if self.config.SERVER == 'cn' and self.config.Campaign_Event == AMAHARA_RERUN_EVENT:
+            preserved = [
+                task for task in tasks if task in COALITIONS and
+                self._truth_event_coexist(
+                    self.config.Campaign_Event,
+                    self.config.cross_get(keys=f'{task}.Campaign.Event', default=''),
+                )
+            ]
+            if preserved:
+                logger.info(f'Keep selected Truth Academy tasks while running Amahara: {preserved}')
+                tasks = [task for task in tasks if task not in preserved]
         if tasks:
             logger.info('New event ongoing, disable old raid event tasks')
             self._disable_tasks(tasks)
@@ -232,6 +254,17 @@ class CampaignEvent(CampaignStatus):
 
         events = [t for t in EVENTS if self.config.is_task_enabled(t)]
         gems = [t for t in GEMS_FARMINGS if self.config.is_task_enabled(t)]
+        if self.config.SERVER == 'cn' and self.config.Campaign_Event == TRUTH_COALITION_EVENT:
+            preserved_events = [
+                task for task in events + gems if self._truth_event_coexist(
+                    self.config.cross_get(keys=f'{task}.Campaign.Event', default=''),
+                    self.config.Campaign_Event,
+                )
+            ]
+            if preserved_events:
+                logger.info(f'Keep selected Amahara event tasks alongside Truth Academy: {preserved_events}')
+                events = [task for task in events if task not in preserved_events]
+                gems = [task for task in gems if task not in preserved_events]
         with self.config.multi_set():
             if events:
                 logger.info('New raid event ongoing, disable old event tasks')

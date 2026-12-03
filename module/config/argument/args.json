@@ -1685,10 +1685,11 @@
         "type": "select",
         "value": "campaign_main",
         "option": [
+          "event_20250912_cn",
           "event_20261022_cn"
         ],
         "option_cn": [
-          "event_20261022_cn"
+          "event_20250912_cn"
         ],
         "option_en": [
           "event_20261022_cn"
@@ -1700,6 +1701,7 @@
           "event_20261022_cn"
         ],
         "option_bold": [
+          "event_20250912_cn",
           "event_20261022_cn"
         ]
       },
@@ -2335,10 +2337,11 @@
         "type": "select",
         "value": "campaign_main",
         "option": [
+          "event_20250912_cn",
           "event_20261022_cn"
         ],
         "option_cn": [
-          "event_20261022_cn"
+          "event_20250912_cn"
         ],
         "option_en": [
           "event_20261022_cn"
@@ -2350,6 +2353,7 @@
           "event_20261022_cn"
         ],
         "option_bold": [
+          "event_20250912_cn",
           "event_20261022_cn"
         ]
       },
@@ -2740,10 +2744,11 @@
         "type": "select",
         "value": "campaign_main",
         "option": [
+          "event_20250912_cn",
           "event_20261022_cn"
         ],
         "option_cn": [
-          "event_20261022_cn"
+          "event_20250912_cn"
         ],
         "option_en": [
           "event_20261022_cn"
@@ -2755,6 +2760,7 @@
           "event_20261022_cn"
         ],
         "option_bold": [
+          "event_20250912_cn",
           "event_20261022_cn"
         ]
       },
@@ -4532,10 +4538,11 @@
         "type": "select",
         "value": "campaign_main",
         "option": [
+          "event_20250912_cn",
           "event_20261022_cn"
         ],
         "option_cn": [
-          "event_20261022_cn"
+          "event_20250912_cn"
         ],
         "option_en": [
           "event_20261022_cn"
@@ -4547,6 +4554,7 @@
           "event_20261022_cn"
         ],
         "option_bold": [
+          "event_20250912_cn",
           "event_20261022_cn"
         ]
       },
@@ -4944,10 +4952,11 @@
         "type": "select",
         "value": "campaign_main",
         "option": [
+          "event_20250912_cn",
           "event_20261022_cn"
         ],
         "option_cn": [
-          "event_20261022_cn"
+          "event_20250912_cn"
         ],
         "option_en": [
           "event_20261022_cn"
@@ -4959,6 +4968,7 @@
           "event_20261022_cn"
         ],
         "option_bold": [
+          "event_20250912_cn",
           "event_20261022_cn"
         ]
       },
@@ -5356,10 +5366,11 @@
         "type": "select",
         "value": "campaign_main",
         "option": [
+          "event_20250912_cn",
           "event_20261022_cn"
         ],
         "option_cn": [
-          "event_20261022_cn"
+          "event_20250912_cn"
         ],
         "option_en": [
           "event_20261022_cn"
@@ -5371,6 +5382,7 @@
           "event_20261022_cn"
         ],
         "option_bold": [
+          "event_20250912_cn",
           "event_20261022_cn"
         ]
       },
@@ -5778,10 +5790,11 @@
         "type": "select",
         "value": "campaign_main",
         "option": [
+          "event_20250912_cn",
           "event_20261022_cn"
         ],
         "option_cn": [
-          "event_20261022_cn"
+          "event_20250912_cn"
         ],
         "option_en": [
           "event_20261022_cn"
@@ -5793,6 +5806,7 @@
           "event_20261022_cn"
         ],
         "option_bold": [
+          "event_20250912_cn",
           "event_20261022_cn"
         ]
       },
@@ -6190,10 +6204,11 @@
         "type": "select",
         "value": "campaign_main",
         "option": [
+          "event_20250912_cn",
           "event_20261022_cn"
         ],
         "option_cn": [
-          "event_20261022_cn"
+          "event_20250912_cn"
         ],
         "option_en": [
           "event_20261022_cn"
@@ -6205,6 +6220,7 @@
           "event_20261022_cn"
         ],
         "option_bold": [
+          "event_20250912_cn",
           "event_20261022_cn"
         ]
       },
