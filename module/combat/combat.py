@@ -1,5 +1,6 @@
 import numpy as np
 
+from module.base.button import Button
 from module.base.timer import Timer
 from module.base.utils import color_similar, get_color
 from module.combat.assets import *
@@ -17,6 +18,23 @@ from module.retire.retirement import Retirement
 from module.statistics.azurstats import DropImage
 from module.template.assets import TEMPLATE_COMBAT_LOADING
 from module.ui.assets import BACK_ARROW, EXERCISE_CHECK, MUNITIONS_CHECK
+
+
+CN_ANNIHILATED_D_HEADER = Button(
+    area=(20, 34, 419, 132), color=(0, 0, 0), button=(20, 34, 419, 132),
+    file='./assets/cn/combat/CN_ANNIHILATED_D_HEADER.png',
+)
+CN_ANNIHILATED_D_CONFIRM = Button(
+    area=(1090, 632, 1266, 696), color=(0, 0, 0), button=(1090, 632, 1266, 696),
+    file='./assets/cn/combat/CN_ANNIHILATED_D_CONFIRM.png',
+)
+
+
+def _match_cn_annihilated_button(button, image):
+    x1, y1, x2, y2 = button.area
+    if float(image[y1:y2, x1:x2].std()) < 8.0:
+        return False
+    return button.match(image, offset=(0, 0), similarity=0.9)
 
 
 class Combat(Level, HPBalancer, Retirement, SubmarineCall, CombatAuto, CombatManual, AutoSearchHandler):
@@ -439,6 +457,32 @@ class Combat(Level, HPBalancer, Retirement, SubmarineCall, CombatAuto, CombatMan
         """
         if self.is_combat_executing():
             return False
+        image = getattr(self.device, 'image', None)
+        if self.config.SERVER == 'cn' and image is not None and image.shape == (720, 1280, 3) \
+                and _match_cn_annihilated_button(CN_ANNIHILATED_D_HEADER, image):
+            if not self.appear(CN_ANNIHILATED_D_HEADER,
+                               interval=self.battle_status_click_interval,
+                               offset=(0, 0), similarity=0.9):
+                return False
+
+            for observation in range(2):
+                self.device.screenshot()
+                image = self.device.image
+                if image is None or image.shape != (720, 1280, 3) \
+                        or not _match_cn_annihilated_button(CN_ANNIHILATED_D_HEADER, image) \
+                        or not _match_cn_annihilated_button(CN_ANNIHILATED_D_CONFIRM, image):
+                    return False
+                if observation == 0:
+                    self.device.sleep(0.15)
+
+            logger.warning('Battle status D: verified CN annihilation settlement')
+            if drop:
+                drop.handle_add(self)
+            else:
+                self.device.sleep((0.25, 0.5))
+            self.device.click(CN_ANNIHILATED_D_CONFIRM)
+            return True
+
         if self.appear(BATTLE_STATUS_S, interval=self.battle_status_click_interval):
             if drop:
                 drop.handle_add(self)
