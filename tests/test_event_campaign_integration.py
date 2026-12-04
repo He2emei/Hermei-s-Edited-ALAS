@@ -102,7 +102,8 @@ class EventCampaignIntegrationTest(unittest.TestCase):
         result = prep._fill_slot(5, auxiliary=True, read_index=3)
 
         self.assertEqual(result, chosen)
-        prep._find_ship.assert_called_once_with(None, auxiliary=True, excluded=(), allow_provisional=False)
+        prep._find_ship.assert_called_once_with(None, auxiliary=True, heavy_cruiser=False,
+                                                excluded=(), allow_provisional=False)
         prep._read_slot.assert_called_once_with(3)
         self.assertEqual(prep.device.click.call_count, 3)
 
