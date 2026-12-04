@@ -50,6 +50,9 @@ def is_auxiliary_destroyer(name):
 
 
 class EventFleetPreparation(Dock):
+    _DOCK_DETAIL_MAX_PER_PAGE = 2
+    _DOCK_DETAIL_MAX_PER_SCAN = 4
+
     def __init__(self, main):
         super().__init__(main.config, main.device)
         self.main = main
@@ -173,35 +176,44 @@ class EventFleetPreparation(Dock):
                     logger.warning('Event ship detail press opened selection; returned to preparation')
                 if attempt == 2 or not self._at_preparation():
                     raise
-        previous = None
-        result = None
-        for _ in range(8):
-            self.device.screenshot()
-            areas = [(210, 88, 425, 120), (210, 90, 425, 115), (210, 89, 425, 114)]
-            texts = Ocr(areas, lang='cnocr', name='EventPreparedName').ocr(self.device.image)
-            texts += EventFleetNameOcr(areas, lang='cnocr', name='EventPreparedNameColor').ocr(self.device.image)
-            votes = Counter(normalize_ship_name(t) for t in texts if normalize_ship_name(t))
-            # Prefer complete exact catalog spellings over decorative OCR such
-            # as "一卡辛". Unknown/custom names still require a unique vote.
-            known = Counter({name: count for name, count in votes.items() if name in KNOWN_SHIP_NAMES})
-            ranked = (known or votes).most_common()
-            name = ranked[0][0] if ranked and ranked[0][1] >= 2 \
-                and (len(ranked) == 1 or ranked[0][1] > ranked[1][1]) else ''
-            if not name or name not in KNOWN_SHIP_NAMES:
-                roman_title = self._read_roman_title()
-                if roman_title is not None:
-                    name = roman_title
-            level = Digit(OCR_SHIP_LEVEL, letter=(255, 255, 255), threshold=128,
-                          name='EventPreparedLevel').ocr(self.device.image)
-            current = {'name': name, 'level': level}
-            if name and 1 <= level <= 125 and current == previous:
-                result = current
-                break
-            previous = current
+        result = self._read_open_detail_identity()
         self.device.click(BACK_ARROW)
         self._wait(self._at_preparation, 'return from ship details')
         if result is None:
             raise RequestHumanTakeover('Event fleet ship detail is unreadable')
+        return result
+
+    def _read_detail_identity_frame(self):
+        areas = [(210, 88, 425, 120), (210, 90, 425, 115), (210, 89, 425, 114)]
+        texts = Ocr(areas, lang='cnocr', name='EventPreparedName').ocr(self.device.image)
+        texts += EventFleetNameOcr(areas, lang='cnocr', name='EventPreparedNameColor').ocr(self.device.image)
+        votes = Counter(normalize_ship_name(t) for t in texts if normalize_ship_name(t))
+        known = Counter({name: count for name, count in votes.items() if name in KNOWN_SHIP_NAMES})
+        ranked = (known or votes).most_common()
+        name = ranked[0][0] if ranked and ranked[0][1] >= 2 \
+            and (len(ranked) == 1 or ranked[0][1] > ranked[1][1]) else ''
+        if not name or name not in KNOWN_SHIP_NAMES:
+            roman_title = self._read_roman_title()
+            if roman_title is not None:
+                name = roman_title
+        level = Digit(OCR_SHIP_LEVEL, letter=(255, 255, 255), threshold=128,
+                      name='EventPreparedLevel').ocr(self.device.image)
+        return {'name': name, 'level': level}
+
+    def _read_open_detail_identity(self, *, allow_unknown=False):
+        """Read a stable full title/level while positively on ship details."""
+        previous = None
+        result = None
+        for _ in range(8):
+            self.device.screenshot()
+            if not self.appear(EQUIPMENT_OPEN, offset=(5, 5)):
+                raise RequestHumanTakeover('Event ship identity read left the verified detail page')
+            current = self._read_detail_identity_frame()
+            name, level = current['name'], current['level']
+            if (allow_unknown or name) and 1 <= level <= 125 and current == previous:
+                result = current
+                break
+            previous = current
         return result
 
     def read_roster(self):
@@ -215,6 +227,7 @@ class EventFleetPreparation(Dock):
         self.dock_sort_method_dsc_set(True)
         DOCK_SCROLL.set_top(main=self)
         previous = None
+        detail_inspections = 0
         for page in range(80):
             self.device.screenshot()
             if self.appear(DOCK_EMPTY, offset=(20, 20)):
@@ -223,19 +236,24 @@ class EventFleetPreparation(Dock):
             cards = dock_cards(self.device.image)
             if not cards:
                 raise RequestHumanTakeover('Event fleet dock card geometry is unreadable')
+            page_signature = self._dock_page_signature(self.device.image, cards)
             votes = [Counter() for _ in cards]
             for top in (167, 168, 169):
-                areas = [(b.area[0] + 15, b.area[1] + top, b.area[2] - 15, b.area[1] + top + 19) for b in cards]
-                for cls in (Ocr, EventFleetNameOcr):
-                    names = cls(areas, lang='cnocr', name='EventDockNames').ocr(self.device.image)
-                    for vote, name in zip(votes, names):
-                        vote[normalize_ship_name(name)] += 1
+                for inset in (15, 5, 0):
+                    areas = [(b.area[0] + inset, b.area[1] + top,
+                              b.area[2] - inset, b.area[1] + top + 19) for b in cards]
+                    for cls in (Ocr, EventFleetNameOcr):
+                        names = cls(areas, lang='cnocr', name='EventDockNames').ocr(self.device.image)
+                        for vote, name in zip(votes, names):
+                            normalized = normalize_ship_name(name)
+                            if normalized:
+                                vote[normalized] += 1
             levels = LevelOcr([(b.area[0] + 77, b.area[1] + 5, b.area[2], b.area[1] + 27)
                                for b in cards], name='EventDockLevels').ocr(self.device.image)
             names = []
-            for vote in votes:
+            for card_index, vote in enumerate(votes):
                 if target:
-                    name = target['name'] if target['name'] in vote else ''
+                    name = self._resolve_dock_target_name(cards[card_index], vote, target)
                 elif auxiliary:
                     matches = [n for n in vote if is_auxiliary_destroyer(n)]
                     name = matches[0] if len(matches) == 1 else ''
@@ -256,6 +274,25 @@ class EventFleetPreparation(Dock):
                 if target and len(candidates) != 1:
                     raise RequestHumanTakeover('Ambiguous duplicate event ship: ' + target['name'])
                 return candidates[0]
+
+            if target and len(target['name']) >= 6:
+                prefix_candidates = []
+                for index, (vote, level) in enumerate(zip(votes, levels)):
+                    if self._is_truncated_name_shortlist(vote, level, target):
+                        prefix_candidates.append((index, cards[index]))
+                self._check_dock_detail_budget(len(prefix_candidates), detail_inspections)
+                verified = []
+                for card_index, card in prefix_candidates:
+                    detail_inspections += 1
+                    identity = self._inspect_dock_shortlist_card(
+                        card_index, card, page_signature,
+                    )
+                    if self._detail_identity_matches(identity, target):
+                        verified.append((card, identity))
+                self._ensure_unique_detail_match(verified, target)
+                if verified:
+                    return verified[0]
+
             signature = tuple((tuple(sorted(vote)), level) for vote, level in zip(votes, levels))
             if DOCK_SCROLL.at_bottom(main=self) or signature == previous:
                 break
@@ -268,6 +305,97 @@ class EventFleetPreparation(Dock):
             self.device.sleep(0.5)
         raise RequestHumanTakeover('Event fleet candidate not found: ' +
                                    (target['name'] if target else 'Downes/Cassin' if auxiliary else 'main ship'))
+
+    @staticmethod
+    def _dock_page_signature(image, cards):
+        signature = []
+        for card in cards:
+            x1, y1, x2, _ = card.area
+            signature.append((card.area,
+                              image[y1 + 160:y1 + 190, x1:x2].tobytes(),
+                              image[y1 + 5:y1 + 27, x1 + 77:x2].tobytes()))
+        return tuple(signature)
+
+    def _dock_is_unselected(self):
+        return self.appear(DOCK_CHECK, offset=(20, 20)) \
+            and OCR_DOCK_SELECTED.ocr(self.device.image) == (0, 1, 1)
+
+    @staticmethod
+    def _is_truncated_name_shortlist(votes, level, target):
+        name = target['name']
+        if len(name) < 6 or level != target['level']:
+            return False
+        return any(count >= 2 and len(prefix) >= 4 and prefix != name and name.startswith(prefix)
+                   for prefix, count in votes.items())
+
+    def _check_dock_detail_budget(self, page_candidates, completed):
+        if page_candidates > self._DOCK_DETAIL_MAX_PER_PAGE \
+                or completed + page_candidates > self._DOCK_DETAIL_MAX_PER_SCAN:
+            raise RequestHumanTakeover('Event dock truncated-name details exceeded the bounded identity checks')
+
+    @staticmethod
+    def _detail_identity_matches(identity, target):
+        return identity == {'name': target['name'], 'level': target['level']}
+
+    @staticmethod
+    def _ensure_unique_detail_match(matches, target):
+        if len(matches) > 1:
+            raise RequestHumanTakeover('Ambiguous duplicate event ship: ' + target['name'])
+
+    def _inspect_dock_shortlist_card(self, card_index, card, page_signature):
+        self.device.screenshot()
+        if not self._dock_is_unselected():
+            raise RequestHumanTakeover('Event truncated-name inspection requires an unselected dock')
+        current_cards = dock_cards(self.device.image)
+        if not current_cards or self._dock_page_signature(self.device.image, current_cards) != page_signature:
+            raise RequestHumanTakeover('Event dock changed before truncated-name inspection')
+        if not 0 <= card_index < len(current_cards) or current_cards[card_index].area != card.area:
+            raise RequestHumanTakeover('Event dock candidate moved before identity inspection')
+
+        self.device.long_click(current_cards[card_index], duration=(1.5, 1.7))
+        self._wait(lambda: self.appear(EQUIPMENT_OPEN, offset=(5, 5)),
+                   'truncated-name candidate details', attempts=12)
+        identity = self._read_open_detail_identity(allow_unknown=True)
+        self.device.screenshot()
+        if not self.appear(EQUIPMENT_OPEN, offset=(5, 5)):
+            raise RequestHumanTakeover('Event candidate details changed before returning to dock')
+        self.device.click(BACK_ARROW)
+        self._wait(self._dock_is_unselected, 'return to unchanged unselected dock')
+        current_cards = dock_cards(self.device.image)
+        if not current_cards or self._dock_page_signature(self.device.image, current_cards) != page_signature:
+            raise RequestHumanTakeover('Event dock did not return to the same page after identity inspection')
+        return identity
+
+    def _resolve_dock_target_name(self, card, votes, target):
+        name = target['name']
+        if not name.endswith('II'):
+            # Preserve ordinary base-ship matching. Roman suffix checks are
+            # only needed when the requested identity itself ends in II.
+            return name if votes[name] >= 2 else ''
+        prefix = name[:-2]
+        # Avoid suffix OCR across unrelated cards in large docks.
+        if not any(value.startswith(prefix) for value in votes):
+            return ''
+        return name if self._read_dock_roman_name(card, prefix) == name else ''
+
+    def _read_dock_roman_name(self, card, expected_prefix):
+        x1, y1, x2, _ = card.area
+        width = x2 - x1
+        # Calibrated against the real dock-calibration.png Yorktown II card.
+        prefix_areas = [(x1 + int(width * left), y1 + 167,
+                         x1 + int(width * right), y1 + 186)
+                        for left, right in ((0.05, 0.65), (0.08, 0.68), (0.23, 0.65))]
+        prefixes = Ocr(prefix_areas, lang='cnocr', name='EventDockRomanPrefix').ocr(self.device.image)
+        if sum(normalize_ship_name(value) == expected_prefix for value in prefixes) < 2:
+            return None
+        suffix_areas = [(x1 + left, y1 + top, x1 + right, y1 + bottom)
+                        for left, right, top, bottom in ((92, 122, 166, 182),
+                                                          (90, 124, 166, 182),
+                                                          (91, 123, 166, 184))]
+        suffixes = EventFleetNameOcr(suffix_areas, lang='cnocr', name='EventDockRomanSuffix').ocr(self.device.image)
+        if sum(str(value).strip() == 'II' for value in suffixes) >= 2:
+            return expected_prefix + 'II'
+        return None
 
     def _fill_slot(self, index, target=None, *, auxiliary=False, excluded=(), read_index=None):
         if not self._at_preparation():
@@ -336,6 +464,10 @@ class EventFleetPreparation(Dock):
             source = getattr(self.config, '_event_source_roster', None)
             if not source or len(source) != 6 or len({s['name'] for s in source}) != 6:
                 raise RequestHumanTakeover('Event C requires six distinct verified source ships')
+            from module.event.fleet_c_plan import second_fleet_requires_battleship, c_source_for_battleship_slot
+            if second_fleet_requires_battleship(self):
+                source = c_source_for_battleship_slot(source)
+                logger.info('Event C: same source ships ordered for the observed battleship-only slot')
             current = self.read_roster()
             if not c_roster_matches(current, source):
                 excluded = {s['name'] for s in source}

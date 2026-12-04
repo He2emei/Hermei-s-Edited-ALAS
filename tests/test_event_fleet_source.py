@@ -9,6 +9,8 @@ import numpy as np
 
 import module.config.server as server
 from module.event.fleet_source import EventFleetNameOcr, EventFleetSource, normalize_ship_name
+from module.event.fleet_preparation import EventFleetPreparation
+from module.combat.level import LevelOcr
 from module.event.fleet_source import (
     FLEET_HEADER_PREFIX, FLEET_HEADER_PREFIX_AREA, FLEET_NUMBER_FALLBACK_AREA,
     FleetIndexOcr,
@@ -22,8 +24,13 @@ FIXTURE = Path(__file__).parent / 'fixtures' / 'event_fleet' / 'source-alas5.png
 PINK_NAME_FIXTURE = Path(__file__).parent / 'fixtures' / 'event_fleet' / 'source-alas2-c1.png'
 DOCK_FIXTURE = Path(__file__).parent / 'fixtures' / 'event_fleet' / 'dock-calibration.png'
 DETAIL_FIXTURE = Path(__file__).parent / 'fixtures' / 'event_fleet' / 'detail-calibration.png'
+DECORATED_VANGUARD_FIXTURE = Path(__file__).parent / 'fixtures' / 'event_fleet' / 'source-decorated-vanguard.png'
 CURRENT_FLEET_FIXTURE = Path(__file__).resolve().parents[2] / 'code_workflow' / 'docs' / \
     'evidence' / '2026-12-04-6a59b0d5' / 'current.png'
+PRIVATE_SOURCE_FIXTURE = Path(__file__).resolve().parents[2] / 'code_workflow' / 'evidence' / \
+    '2026-12-04-0610-care' / 'alas-live-normal-source1.png'
+PRIVATE_SOURCE2_FIXTURE = Path(__file__).resolve().parents[2] / 'code_workflow' / 'evidence' / \
+    '2026-12-04-0610-care' / 'alas2-live-source1.png'
 
 
 class EventFleetSourceTest(unittest.TestCase):
@@ -32,7 +39,8 @@ class EventFleetSourceTest(unittest.TestCase):
         self.assertEqual(normalize_ship_name('威廉D波特'), '威廉D波特')
         self.assertEqual(normalize_ship_name('新泽西'), '新泽西')
 
-    def test_read_opens_details_only_when_first_read_is_not_valid(self):
+    @patch('module.event.fleet_c_plan.verified_source_battleships', return_value=())
+    def test_read_opens_details_only_when_first_read_is_not_valid(self, _types):
         source = object.__new__(EventFleetSource)
         source.device = SimpleNamespace(click=Mock(), sleep=Mock(), screenshot=Mock(),
                                         image=np.zeros((720, 1280, 3), dtype='uint8'))
@@ -80,7 +88,8 @@ class EventFleetSourceTest(unittest.TestCase):
             server.server = old_server
         source.ui_ensure.assert_not_called()
 
-    def test_read_skips_invalid_ocr_frame_without_toggling_visible_details(self):
+    @patch('module.event.fleet_c_plan.verified_source_battleships', return_value=())
+    def test_read_skips_invalid_ocr_frame_without_toggling_visible_details(self, _types):
         # The live Alzas level flickered 125 -> 1255 -> 125 on 2026-10-09.
         source = object.__new__(EventFleetSource)
         source.device = SimpleNamespace(click=Mock(), screenshot=Mock(),
@@ -126,6 +135,213 @@ class EventFleetSourceTest(unittest.TestCase):
         names, levels = cards
         self.assertEqual(names, ['苏维埃同盟', '武藏', '新泽西', '关岛', '威廉D波特', '莫斯科'])
         self.assertEqual(levels, [125] * 6)
+
+    def test_anonymous_long_name_crop_votes_for_complete_ship_name(self):
+        crop = cv2.imread(str(FIXTURE.parent / 'source-long-name.png'), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(crop)
+        self.assertEqual(crop.shape[:2], (26, 156))
+        image = cv2.cvtColor(cv2.imread(str(FIXTURE), cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
+        image[464:490, 435:591] = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
+        source = object.__new__(EventFleetSource)
+        source.device = SimpleNamespace(image=image)
+        self.assertEqual(source._read_card_name(435), '葛兹冯伯利欣根')
+
+    def test_anonymous_yorktown_ii_crop_requires_prefix_and_suffix_votes(self):
+        crop = cv2.imread(str(FIXTURE.parent / 'source-yorktown-ii.png'), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(crop)
+        self.assertEqual(crop.shape[:2], (26, 156))
+        image = cv2.cvtColor(cv2.imread(str(FIXTURE), cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
+        image[464:490, 248:404] = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
+        source = object.__new__(EventFleetSource)
+        source.device = SimpleNamespace(image=image)
+        self.assertEqual(source._read_card_name(248), '约克城II')
+
+    def test_anonymous_decorated_vanguard_crop_requires_independent_catalog_votes(self):
+        crop = cv2.imread(str(DECORATED_VANGUARD_FIXTURE), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(crop)
+        self.assertEqual(crop.shape[:2], (26, 156))
+        image = cv2.cvtColor(cv2.imread(str(FIXTURE), cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
+        image[464:490, 248:404] = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
+        source = object.__new__(EventFleetSource)
+        source.device = SimpleNamespace(image=image)
+        self.assertEqual(source._read_card_name(248), '前卫')
+
+    def test_decorated_vanguard_fallback_rejects_conflicting_center_votes(self):
+        source = object.__new__(EventFleetSource)
+        source.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype='uint8'))
+        with patch.object(EventFleetNameOcr, 'ocr', return_value=['一前卫', '一前卫', '|一前卫']), \
+                patch.object(Ocr, 'ocr', return_value=['前卫', '别名', '未知']):
+            self.assertEqual(source._read_card_name(248), '')
+
+    def test_dock_yorktown_ii_real_card_requires_confirmed_suffix(self):
+        image = cv2.cvtColor(cv2.imread(str(DOCK_FIXTURE), cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
+        card = dock_cards(image)[1]
+        preparation = object.__new__(EventFleetPreparation)
+        preparation.device = SimpleNamespace(image=image)
+        self.assertEqual(preparation._read_dock_roman_name(card, '约克城'), '约克城II')
+
+        with patch.object(EventFleetNameOcr, 'ocr', return_value=['II', 'I', 'I']):
+            self.assertIsNone(preparation._read_dock_roman_name(card, '约克城'))
+
+    def test_dock_base_yorktown_target_does_not_trigger_roman_gate(self):
+        preparation = object.__new__(EventFleetPreparation)
+        card = SimpleNamespace(area=(0, 0, 138, 204))
+        votes = Counter({'约克城': 2})
+        with patch.object(preparation, '_read_dock_roman_name') as read_roman:
+            self.assertEqual(preparation._resolve_dock_target_name(
+                card, votes, {'name': '约克城'}), '约克城')
+            read_roman.assert_not_called()
+
+    def test_dock_truncated_goetz_title_does_not_match_full_source_name(self):
+        image = cv2.cvtColor(cv2.imread(str(DOCK_FIXTURE), cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
+        cards = dock_cards(image)
+        card = cards[5]
+        preparation = object.__new__(EventFleetPreparation)
+        preparation.device = SimpleNamespace(image=image)
+        votes_by_card = [Counter() for _ in cards]
+        for top in (167, 168, 169):
+            for inset in (15, 5, 0):
+                areas = [(candidate.area[0] + inset, candidate.area[1] + top,
+                          candidate.area[2] - inset, candidate.area[1] + top + 19)
+                         for candidate in cards]
+                for cls in (Ocr, EventFleetNameOcr):
+                    names = cls(areas, lang='cnocr', name='DockTruncatedTitle').ocr(image)
+                    for votes, name in zip(votes_by_card, names):
+                        normalized = normalize_ship_name(name)
+                        if normalized:
+                            votes[normalized] += 1
+        votes = votes_by_card[5]
+        level = LevelOcr([(candidate.area[0] + 77, candidate.area[1] + 5,
+                           candidate.area[2], candidate.area[1] + 27)
+                          for candidate in cards], name='DockTruncatedTitleLevel').ocr(image)[5]
+        self.assertEqual(level, 125)
+        self.assertNotIn('葛兹冯伯利欣根', votes)
+        self.assertTrue(preparation._is_truncated_name_shortlist(
+            votes, level, {'name': '葛兹冯伯利欣根', 'level': level}))
+        self.assertEqual(preparation._resolve_dock_target_name(
+            card, votes, {'name': '葛兹冯伯利欣根'}), '')
+
+    def test_truncated_name_shortlist_requires_strict_prefix_and_exact_level(self):
+        prep = object.__new__(EventFleetPreparation)
+        target = {'name': '葛兹冯伯利欣根', 'level': 125}
+        self.assertTrue(prep._is_truncated_name_shortlist(Counter({'葛兹冯伯利': 2}), 125, target))
+        self.assertFalse(prep._resolve_dock_target_name(
+            SimpleNamespace(area=(0, 0, 138, 204)), Counter({'葛兹冯伯利': 2}), target))
+        self.assertFalse(prep._is_truncated_name_shortlist(Counter({'葛兹冯伯利': 2}), 124, target))
+        self.assertFalse(prep._is_truncated_name_shortlist(Counter({'葛兹冯': 2}), 125, target))
+        self.assertFalse(prep._is_truncated_name_shortlist(Counter({'葛兹冯伯利': 1}), 125, target))
+        self.assertFalse(prep._is_truncated_name_shortlist(Counter({'葛兹冯伯利欣根': 2}), 125, target))
+
+    def test_truncated_name_detail_checks_are_bounded_and_exact(self):
+        prep = object.__new__(EventFleetPreparation)
+        target = {'name': '葛兹冯伯利欣根', 'level': 125}
+        self.assertTrue(prep._detail_identity_matches(target.copy(), target))
+        self.assertFalse(prep._detail_identity_matches({'name': '另一艘船', 'level': 125}, target))
+        self.assertFalse(prep._detail_identity_matches({'name': target['name'], 'level': 124}, target))
+        prep._check_dock_detail_budget(2, 2)
+        with self.assertRaises(RequestHumanTakeover):
+            prep._check_dock_detail_budget(3, 0)
+        with self.assertRaises(RequestHumanTakeover):
+            prep._check_dock_detail_budget(1, 4)
+        with self.assertRaises(RequestHumanTakeover):
+            prep._ensure_unique_detail_match([(None, target), (None, target)], target)
+
+    def test_shared_detail_identity_reader_uses_real_full_title_fixture(self):
+        image = cv2.imread(str(DETAIL_FIXTURE), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(image)
+        prep = object.__new__(EventFleetPreparation)
+        prep.device = SimpleNamespace(image=cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+        self.assertEqual(prep._read_detail_identity_frame(), {'name': '关岛', 'level': 125})
+
+    def test_truncated_name_probe_requires_unselected_dock_and_returns_without_selecting(self):
+        prep = object.__new__(EventFleetPreparation)
+        card = SimpleNamespace(area=(0, 0, 138, 204))
+        image = np.zeros((720, 1280, 3), dtype='uint8')
+        prep.device = SimpleNamespace(image=image, screenshot=Mock(), long_click=Mock(),
+                                      click=Mock(), sleep=Mock())
+        prep.appear = Mock(return_value=True)
+        prep._dock_is_unselected = Mock(return_value=True)
+        prep._read_open_detail_identity = Mock(return_value={'name': '其他舰船', 'level': 125})
+        prep._dock_page_signature = Mock(return_value='same-page')
+        with patch('module.event.fleet_preparation.dock_cards', return_value=[card]):
+            identity = prep._inspect_dock_shortlist_card(0, card, 'same-page')
+        self.assertEqual(identity, {'name': '其他舰船', 'level': 125})
+        prep.device.long_click.assert_called_once_with(card, duration=(1.5, 1.7))
+        self.assertEqual(prep.device.click.call_count, 1)
+        self.assertIs(prep.device.click.call_args[0][0], __import__(
+            'module.ui.assets', fromlist=['BACK_ARROW']).BACK_ARROW)
+
+    def test_truncated_name_probe_refuses_non_dock_or_selected_state(self):
+        prep = object.__new__(EventFleetPreparation)
+        card = SimpleNamespace(area=(0, 0, 138, 204))
+        image = np.zeros((720, 1280, 3), dtype='uint8')
+        prep.device = SimpleNamespace(image=image, screenshot=Mock(), long_click=Mock(),
+                                      click=Mock(), sleep=Mock())
+        prep._dock_is_unselected = Mock(return_value=False)
+        with self.assertRaises(RequestHumanTakeover):
+            prep._inspect_dock_shortlist_card(0, card, 'same-page')
+        prep.device.long_click.assert_not_called()
+        prep.device.click.assert_not_called()
+
+    def test_truncated_name_probe_takes_over_if_dock_does_not_return_unselected(self):
+        prep = object.__new__(EventFleetPreparation)
+        card = SimpleNamespace(area=(0, 0, 138, 204))
+        image = np.zeros((720, 1280, 3), dtype='uint8')
+        prep.device = SimpleNamespace(image=image, screenshot=Mock(), long_click=Mock(),
+                                      click=Mock(), sleep=Mock())
+        prep.appear = Mock(return_value=True)
+        prep._dock_is_unselected = Mock(side_effect=[True] + [False] * 40)
+        prep._read_open_detail_identity = Mock(return_value={'name': '目标', 'level': 125})
+        prep._dock_page_signature = Mock(return_value='same-page')
+        with patch('module.event.fleet_preparation.dock_cards', return_value=[card]):
+            with self.assertRaises(RequestHumanTakeover):
+                prep._inspect_dock_shortlist_card(0, card, 'same-page')
+        prep.device.long_click.assert_called_once()
+        self.assertEqual(prep.device.click.call_count, 1)  # back only; never selects a candidate
+
+    def test_truncated_name_probe_does_not_click_through_unknown_arrival(self):
+        prep = object.__new__(EventFleetPreparation)
+        card = SimpleNamespace(area=(0, 0, 138, 204))
+        image = np.zeros((720, 1280, 3), dtype='uint8')
+        prep.device = SimpleNamespace(image=image, screenshot=Mock(), long_click=Mock(),
+                                      click=Mock(), sleep=Mock())
+        prep._dock_is_unselected = Mock(return_value=True)
+        prep.appear = Mock(return_value=False)
+        prep._dock_page_signature = Mock(return_value='same-page')
+        with patch('module.event.fleet_preparation.dock_cards', return_value=[card]):
+            with self.assertRaises(RequestHumanTakeover):
+                prep._inspect_dock_shortlist_card(0, card, 'same-page')
+        prep.device.long_click.assert_called_once()
+        prep.device.click.assert_not_called()
+
+    @unittest.skipUnless(PRIVATE_SOURCE_FIXTURE.exists(), 'private source frame unavailable')
+    def test_private_source_frame_preserves_custom_names_and_long_catalog_names(self):
+        image = cv2.imread(str(PRIVATE_SOURCE_FIXTURE), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(image)
+        source = object.__new__(EventFleetSource)
+        source.device = SimpleNamespace(image=cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+        self.assertEqual(source._read_cards(), (
+            ['白菊', '约克城II', '葛兹冯伯利欣根', '金狮麻麻', '海伦娜改', '七省'],
+            [125] * 6,
+        ))
+
+    @unittest.skipUnless(PRIVATE_SOURCE2_FIXTURE.exists(), 'private second source frame unavailable')
+    def test_private_second_source_frame_ignores_verified_left_frame_ornament(self):
+        image = cv2.imread(str(PRIVATE_SOURCE2_FIXTURE), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(image)
+        source = object.__new__(EventFleetSource)
+        source.device = SimpleNamespace(image=cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+        names, levels = source._read_cards()
+        self.assertEqual(names, ['奇尔沙治', '前卫', '英仙座', '马赛曲', '四万十', '七省'])
+        self.assertEqual(levels, [125, 120, 125, 120, 120, 125])
+
+    def test_unconfirmed_roman_suffix_never_degrades_to_base_name(self):
+        source = object.__new__(EventFleetSource)
+        source.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype='uint8'))
+        with patch.object(EventFleetNameOcr, 'ocr', side_effect=(
+                ['约克城', '约克城', '约克城'], ['II', 'I', 'I'])), \
+                patch.object(Ocr, 'ocr', return_value=['约克城', '约克城', '约克城']):
+            self.assertEqual(source._read_card_name(248), '')
 
     def test_real_source_fixture_reads_selected_fleet_five_from_bottom_label(self):
         image = cv2.imread(str(FIXTURE), cv2.IMREAD_COLOR)
