@@ -312,7 +312,10 @@ class EventFleetPreparation(Dock):
         for card in cards:
             x1, y1, x2, _ = card.area
             signature.append((card.area,
-                              image[y1 + 160:y1 + 190, x1:x2].tobytes(),
+                              # The outer card frame animates even on the
+                              # same dock page. Retain the actual central
+                              # title band used by OCR, not that decoration.
+                              image[y1 + 167:y1 + 186, x1 + 15:x2 - 15].tobytes(),
                               image[y1 + 5:y1 + 27, x1 + 77:x2].tobytes()))
         return tuple(signature)
 

@@ -34,6 +34,19 @@ PRIVATE_SOURCE2_FIXTURE = Path(__file__).resolve().parents[2] / 'code_workflow' 
 
 
 class EventFleetSourceTest(unittest.TestCase):
+    def test_dock_identity_signature_excludes_only_animated_card_border(self):
+        from module.event.fleet_preparation import EventFleetPreparation
+        from module.base.button import Button
+        card = Button((100, 70, 238, 274), (0, 0, 0), (100, 70, 238, 274), name='CARD')
+        image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        base = EventFleetPreparation._dock_page_signature(image, [card])
+        border = image.copy();border[230:260,100:115] = 255
+        self.assertEqual(base, EventFleetPreparation._dock_page_signature(border, [card]))
+        title = image.copy();title[240:245,130:140] = 255
+        self.assertNotEqual(base, EventFleetPreparation._dock_page_signature(title, [card]))
+        level = image.copy();level[78:84,190:200] = 255
+        self.assertNotEqual(base, EventFleetPreparation._dock_page_signature(level, [card]))
+
     def test_normalize_ship_name_only_removes_presentation_noise(self):
         self.assertEqual(normalize_ship_name(' 威廉 ・ D ・ 波特 '), '威廉D波特')
         self.assertEqual(normalize_ship_name('威廉D波特'), '威廉D波特')
