@@ -62,6 +62,21 @@ def second_fleet_requires_battleship(main):
     return observations[0]
 
 
+def first_fleet_requires_heavy_cruiser(main):
+    """Read the first fleet's slot-four CA requirement on two fresh C frames."""
+    observations = []
+    for _ in range(2):
+        main.device.screenshot()
+        image = main.device.image
+        if image is None or image.shape != (720, 1280, 3) or not main._at_preparation():
+            raise RequestHumanTakeover('Event C heavy-cruiser requirement left preparation')
+        observations.append(_matches(image, (808, 243, 880, 271),
+                                     'C_FIRST_FLEET_HEAVY_CRUISER.png'))
+    if observations[0] != observations[1]:
+        raise RequestHumanTakeover('Event C heavy-cruiser requirement is unstable')
+    return observations[0]
+
+
 def c_source_for_battleship_slot(source):
     """Preserve every ship/level/side; move one observed BB to the first main slot."""
     if len(source) != 6 or len({ship['name'] for ship in source}) != 6 \

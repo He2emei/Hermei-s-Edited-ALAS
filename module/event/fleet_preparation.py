@@ -24,6 +24,8 @@ SLOT_Y = (178, 292)
 KNOWN_SHIP_NAMES = {normalize_ship_name(name) for name in CATALOG}
 KNOWN_MAIN_SHIP_NAMES = {normalize_ship_name(name) for name, data in CATALOG.items()
                          if data.get('type') in (4, 5, 6, 7, 10, 12, 13)}
+SHIP_TYPE_BY_NAME = {normalize_ship_name(name): data.get('type') for name, data in CATALOG.items()}
+KNOWN_HEAVY_CRUISER_NAMES = {name for name, ship_type in SHIP_TYPE_BY_NAME.items() if ship_type == 3}
 
 
 def event_fleet_stage(config):
@@ -35,13 +37,20 @@ def event_fleet_stage(config):
     return stage if re.fullmatch(r'[cd][1-3]|sp', stage) else None
 
 
-def c_roster_matches(current, source):
-    """The auxiliary fleet is exactly one main ship and one Downes/Cassin."""
+def c_roster_matches(current, source, *, require_heavy_cruiser=False):
+    """Validate the C standby fleet and exact normal-source roster."""
     if len(current) != 12 or len(source) != 6:
         return False
     mains = [ship for ship in current[:3] if ship]
     fronts = [ship for ship in current[3:6] if ship]
-    if len(mains) != 1 or len(fronts) != 1 or not is_auxiliary_destroyer(fronts[0]['name']):
+    if len(mains) != 1:
+        return False
+    if require_heavy_cruiser:
+        if len(fronts) != 2 or not current[3] or not current[4] or current[5] \
+                or not is_auxiliary_destroyer(current[3]['name']) \
+                or normalize_ship_name(current[4]['name']) not in KNOWN_HEAVY_CRUISER_NAMES:
+            return False
+    elif len(fronts) != 1 or not is_auxiliary_destroyer(fronts[0]['name']):
         return False
     return all(actual and actual['name'] == wanted['name'] and actual['level'] == wanted['level']
                for actual, wanted in zip(current[6:], source))
@@ -51,10 +60,15 @@ def is_auxiliary_destroyer(name):
     return re.sub(r'[.·]?改$', '', normalize_ship_name(name)) in {'唐斯', '卡辛'}
 
 
-def c_standby_identity_eligible(actual, chosen, auxiliary, excluded):
+def c_standby_identity_eligible(actual, chosen, auxiliary, excluded, *, heavy_cruiser=False):
     """No specific name was requested: validate the actual full detail identity/role."""
     name = actual.get('name', '')
-    role_ok = is_auxiliary_destroyer(name) if auxiliary else name in KNOWN_MAIN_SHIP_NAMES
+    if auxiliary:
+        role_ok = is_auxiliary_destroyer(name)
+    elif heavy_cruiser:
+        role_ok = normalize_ship_name(name) in KNOWN_HEAVY_CRUISER_NAMES
+    else:
+        role_ok = normalize_ship_name(name) in KNOWN_MAIN_SHIP_NAMES
     return bool(role_ok and name not in excluded and actual.get('level') == chosen.get('level')
                 and isinstance(actual.get('level'), int) and 1 <= actual['level'] <= 125)
 
@@ -227,9 +241,15 @@ class EventFleetPreparation(Dock):
         levels = self._stable_levels()
         return [self._read_slot(i) if value else None for i, value in enumerate(levels)]
 
-    def _find_ship(self, target, *, auxiliary=False, excluded=(), allow_provisional=False):
+    def _find_ship(self, target, *, auxiliary=False, heavy_cruiser=False,
+                   excluded=(), allow_provisional=False):
+        if heavy_cruiser:
+            stage = event_fleet_stage(self.config)
+            if not (stage and stage.startswith('c')):
+                raise RequestHumanTakeover('Event heavy-cruiser search is restricted to C stages')
         self.dock_favourite_set(False)
-        self.dock_filter_set(index='dd' if auxiliary else ('main' if target is None else 'all'),
+        self.dock_filter_set(index='dd' if auxiliary else
+                             ('ca' if heavy_cruiser else ('main' if target is None else 'all')),
                              faction='eagle' if auxiliary else 'all')
         self.dock_sort_method_dsc_set(True)
         DOCK_SCROLL.set_top(main=self)
@@ -262,6 +282,10 @@ class EventFleetPreparation(Dock):
                     name = self._resolve_dock_target_name(cards[card_index], vote, target)
                 elif auxiliary:
                     matches = [n for n in vote if is_auxiliary_destroyer(n)]
+                    name = matches[0] if len(matches) == 1 else ''
+                elif heavy_cruiser:
+                    matches = [n for n in vote
+                               if normalize_ship_name(n) in KNOWN_HEAVY_CRUISER_NAMES and n not in excluded]
                     name = matches[0] if len(matches) == 1 else ''
                 else:
                     # A clipped base label must not select an excluded II
@@ -375,7 +399,8 @@ class EventFleetPreparation(Dock):
             return expected_prefix + 'II'
         return None
 
-    def _fill_slot(self, index, target=None, *, auxiliary=False, excluded=(), read_index=None,
+    def _fill_slot(self, index, target=None, *, auxiliary=False, heavy_cruiser=False,
+                   excluded=(), read_index=None,
                    allow_provisional=False):
         if allow_provisional:
             source = getattr(self.config, '_event_source_roster', ())
@@ -384,6 +409,11 @@ class EventFleetPreparation(Dock):
                     and any((ship.get('name'), ship.get('level')) ==
                             (target.get('name'), target.get('level')) for ship in source)):
                 raise RequestHumanTakeover('Provisional event ship selection is restricted to C source slots')
+        if heavy_cruiser:
+            stage = event_fleet_stage(self.config)
+            if not (stage and stage.startswith('c') and index == 4 and target is None
+                    and not auxiliary and not allow_provisional):
+                raise RequestHumanTakeover('Event heavy-cruiser standby is restricted to a C fleet-one slot four')
         if not self._at_preparation():
             raise RequestHumanTakeover('Refusing ship selection outside fleet preparation')
         for attempt in range(3):
@@ -396,7 +426,7 @@ class EventFleetPreparation(Dock):
                 if attempt == 2 or not self._at_preparation():
                     raise
         card, chosen, provisional = self._find_ship(
-            target, auxiliary=auxiliary, excluded=excluded,
+            target, auxiliary=auxiliary, heavy_cruiser=heavy_cruiser, excluded=excluded,
             allow_provisional=allow_provisional,
         )
         self.device.click(card)
@@ -407,7 +437,8 @@ class EventFleetPreparation(Dock):
         actual = self._read_slot(index if read_index is None else read_index)
         stage = event_fleet_stage(self.config)
         if target is None and stage and stage.startswith('c'):
-            if not c_standby_identity_eligible(actual, chosen, auxiliary, excluded):
+            if not c_standby_identity_eligible(actual, chosen, auxiliary, excluded,
+                                               heavy_cruiser=heavy_cruiser):
                 raise RequestHumanTakeover('Event C standby detail identity does not satisfy the requested role')
             return actual
         if provisional and actual != {'name': target['name'], 'level': target['level']}:
@@ -460,19 +491,30 @@ class EventFleetPreparation(Dock):
             source = getattr(self.config, '_event_source_roster', None)
             if not source or len(source) != 6 or len({s['name'] for s in source}) != 6:
                 raise RequestHumanTakeover('Event C requires six distinct verified source ships')
-            from module.event.fleet_c_plan import second_fleet_requires_battleship, c_source_for_battleship_slot
+            from module.event.fleet_c_plan import (
+                first_fleet_requires_heavy_cruiser, second_fleet_requires_battleship,
+                c_source_for_battleship_slot,
+            )
+            require_heavy_cruiser = first_fleet_requires_heavy_cruiser(self)
             if second_fleet_requires_battleship(self):
                 source = c_source_for_battleship_slot(source)
                 logger.info('Event C: same source ships ordered for the observed battleship-only slot')
             current = self.read_roster()
-            if not c_roster_matches(current, source):
+            if not c_roster_matches(current, source, require_heavy_cruiser=require_heavy_cruiser):
                 excluded = {s['name'] for s in source}
                 mains = [s for s in current[:3] if s]
                 fronts = [s for s in current[3:6] if s]
-                if len(mains) > 1 or len(fronts) > 1 or (fronts and not is_auxiliary_destroyer(fronts[0]['name'])) \
-                        or any(s['name'] in excluded for s in mains + fronts):
+                if require_heavy_cruiser:
+                    invalid_fronts = len(fronts) > 2 or \
+                        (current[3] and not is_auxiliary_destroyer(current[3]['name'])) or \
+                        (current[4] and normalize_ship_name(current[4]['name']) not in
+                         KNOWN_HEAVY_CRUISER_NAMES) or current[5] is not None
+                else:
+                    invalid_fronts = len(fronts) > 1 or (fronts and not is_auxiliary_destroyer(fronts[0]['name']))
+                if len(mains) > 1 or invalid_fronts or any(s['name'] in excluded for s in mains + fronts):
                     # Release any source ship from fleet 1 before filling fleet 2.
                     self._clear_fleet(fleet_1, 0)
+                    current[:6] = [None] * 6
                     mains, fronts = [], []
                 # Resume an interrupted fill without disturbing verified ships.
                 # A differing occupied source slot requires rebuilding fleet 2.
@@ -488,11 +530,16 @@ class EventFleetPreparation(Dock):
                 # The first empty C vanguard slot can be restricted to cruisers.
                 # Use the unrestricted last slot; the game packs the single DD
                 # into the first occupied vanguard position after confirmation.
-                if not fronts:
+                has_auxiliary = any(is_auxiliary_destroyer(ship['name']) for ship in fronts)
+                if not has_auxiliary:
                     self._fill_slot(5, auxiliary=True, excluded=excluded, read_index=3)
-                if not c_roster_matches(self.read_roster(), source):
+                if require_heavy_cruiser and (not current[4] or normalize_ship_name(
+                        current[4]['name']) not in KNOWN_HEAVY_CRUISER_NAMES):
+                    self._fill_slot(4, heavy_cruiser=True, excluded=excluded, read_index=4)
+                if not c_roster_matches(self.read_roster(), source,
+                                        require_heavy_cruiser=require_heavy_cruiser):
                     raise RequestHumanTakeover('Event C final roster does not match the plan')
-            logger.info('Event C fleet verified: one main + Downes/Cassin; fleet 2 matches normal source')
+            logger.info('Event C fleet verified: standby roles and source fleet match native requirements')
         else:
             levels = self._stable_levels()
             total_satisfied = self._stable_total_stats_satisfied()

@@ -298,7 +298,7 @@ class EventFleetSourceTest(unittest.TestCase):
         with self.assertRaisesRegex(RequestHumanTakeover, 'Provisional event source identity differs'):
             prep._fill_slot(6, target, allow_provisional=True)
         prep._find_ship.assert_called_once_with(
-            target, auxiliary=False, excluded=(), allow_provisional=True)
+            target, auxiliary=False, heavy_cruiser=False, excluded=(), allow_provisional=True)
         prep._read_slot.assert_called_once_with(6)
 
         prep.device.click.reset_mock()

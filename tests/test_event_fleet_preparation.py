@@ -7,8 +7,11 @@ import cv2
 import numpy as np
 
 from module.event.fleet_preparation import EventFleetPreparation, c_roster_matches, event_fleet_stage
+from module.event.fleet_source import EventFleetNameOcr
 from module.exception import RequestHumanTakeover
 from module.map.assets import FLEET_PREPARATION
+from module.combat.level import LevelOcr
+from module.ocr.ocr import Ocr
 from module.retire.assets import DOCK_EMPTY
 
 
@@ -67,6 +70,22 @@ class EventFleetPreparationTest(unittest.TestCase):
     def test_c_roster_requires_exactly_one_main_and_auxiliary_destroyer(self):
         current = [None, None, None, {'name': '威廉D波特', 'level': 125}, None, None] + SOURCE
         self.assertFalse(c_roster_matches(current, SOURCE))
+
+    def test_c_roster_heavy_cruiser_requirement_is_exactly_slot_four(self):
+        current = [{'name': '主力', 'level': 100}, None, None,
+                   {'name': '唐斯', 'level': 125}, {'name': '波特兰', 'level': 125}, None] + SOURCE
+        self.assertTrue(c_roster_matches(current, SOURCE, require_heavy_cruiser=True))
+        self.assertFalse(c_roster_matches(current, SOURCE))
+
+        for row in (
+                [{'name': '主力', 'level': 100}, None, None, {'name': '唐斯', 'level': 125}, None, None],
+                [{'name': '主力', 'level': 100}, None, None, {'name': '唐斯', 'level': 125},
+                 {'name': '明石', 'level': 125}, None],
+                [{'name': '主力', 'level': 100}, None, None, None, {'name': '波特兰', 'level': 125}, None],
+                [{'name': '主力', 'level': 100}, None, None, {'name': '唐斯', 'level': 125}, None,
+                 {'name': '波特兰', 'level': 125}],
+        ):
+            self.assertFalse(c_roster_matches(row + SOURCE, SOURCE, require_heavy_cruiser=True))
 
     def test_preparation_rejects_d_and_sp_outside_cn_1280x720(self):
         for stage, server_name, shape in (
@@ -137,6 +156,76 @@ class EventFleetPreparationTest(unittest.TestCase):
                     prep._find_ship(None)
 
         prep.device.drag.assert_not_called()
+
+    def test_heavy_cruiser_search_uses_ca_filter_and_rejects_non_ca_or_excluded_ships(self):
+        card = SimpleNamespace(area=(0, 0, 138, 204))
+
+        def make_prep():
+            prep = object.__new__(EventFleetPreparation)
+            prep.config = config_for('C1')
+            prep.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype='uint8'),
+                                          screenshot=Mock(), drag=Mock(), click_record_clear=Mock())
+            prep.appear = Mock(return_value=False)
+            prep.dock_favourite_set = Mock()
+            prep.dock_filter_set = Mock()
+            prep.dock_sort_method_dsc_set = Mock()
+            return prep
+
+        prep = make_prep()
+        with patch('module.event.fleet_preparation.DOCK_SCROLL.set_top'), \
+                patch('module.event.fleet_preparation.dock_cards', return_value=[card]), \
+                patch.object(Ocr, 'ocr', return_value=['波特兰']), \
+                patch.object(EventFleetNameOcr, 'ocr', return_value=['波特兰']), \
+                patch.object(LevelOcr, 'ocr', return_value=[125]):
+            self.assertEqual(prep._find_ship(None, heavy_cruiser=True),
+                             (card, {'name': '波特兰', 'level': 125}, False))
+        prep.dock_filter_set.assert_called_once_with(index='ca', faction='all')
+
+        for name, excluded in (('明石', ()), ('波特兰', ('波特兰',))):
+            prep = make_prep()
+            with patch('module.event.fleet_preparation.DOCK_SCROLL.set_top'), \
+                    patch('module.event.fleet_preparation.DOCK_SCROLL.at_bottom', return_value=True), \
+                    patch('module.event.fleet_preparation.dock_cards', return_value=[card]), \
+                    patch.object(Ocr, 'ocr', return_value=[name]), \
+                    patch.object(EventFleetNameOcr, 'ocr', return_value=[name]), \
+                    patch.object(LevelOcr, 'ocr', return_value=[125]):
+                with self.assertRaisesRegex(RequestHumanTakeover, 'candidate not found'):
+                    prep._find_ship(None, heavy_cruiser=True, excluded=excluded)
+
+    def test_heavy_cruiser_fill_is_c_slot_four_only_and_rechecks_full_detail(self):
+        prep = object.__new__(EventFleetPreparation)
+        prep.config = config_for('C1')
+        prep.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype='uint8'),
+                                      click=Mock(), sleep=Mock())
+        prep._at_preparation = Mock(return_value=True)
+        prep._slot = Mock(return_value=object())
+        prep._wait = Mock()
+        card = object()
+        chosen = {'name': '波特兰', 'level': 125}
+        prep._find_ship = Mock(return_value=(card, chosen, False))
+        prep._read_slot = Mock(return_value=chosen.copy())
+
+        self.assertEqual(prep._fill_slot(4, heavy_cruiser=True, excluded={'来源舰'}), chosen)
+        prep._find_ship.assert_called_once_with(None, auxiliary=False, heavy_cruiser=True,
+                                                excluded={'来源舰'}, allow_provisional=False)
+        prep._read_slot.assert_called_once_with(4)
+
+        prep._find_ship.reset_mock()
+        prep._read_slot.return_value = {'name': '明石', 'level': 125}
+        with self.assertRaisesRegex(RequestHumanTakeover, 'standby detail identity'):
+            prep._fill_slot(4, heavy_cruiser=True)
+        prep._find_ship.reset_mock()
+
+        for options in (
+                {'index': 3}, {'index': 5}, {'index': 4, 'target': chosen},
+                {'index': 4, 'auxiliary': True},
+        ):
+            with self.subTest(options=options):
+                arguments = dict(index=4, heavy_cruiser=True)
+                arguments.update(options)
+                with self.assertRaisesRegex(RequestHumanTakeover, 'restricted to a C fleet-one slot four'):
+                    prep._fill_slot(**arguments)
+        prep._find_ship.assert_not_called()
 
     def test_run_without_submarine_config_does_not_touch_submarine(self):
         prep = object.__new__(EventFleetPreparation)
@@ -284,8 +373,10 @@ class EventFleetPreparationTest(unittest.TestCase):
         prep._recommend.assert_called_once_with(submarine)
         submarine.raise_hard_not_satisfied.assert_called_once()
 
+    @patch('module.event.fleet_c_plan.first_fleet_requires_heavy_cruiser', return_value=False)
     @patch('module.event.fleet_c_plan.second_fleet_requires_battleship', return_value=False)
-    def test_c_run_clears_source_ship_before_filling_second_and_preserves_partial_source(self, _requirement):
+    def test_c_run_clears_source_ship_before_filling_second_and_preserves_partial_source(
+            self, _requirement, _heavy_cruiser):
         def run_case(current, final, expected_clear, expected_fills):
             prep = object.__new__(EventFleetPreparation)
             prep.config = config_for('C1')
@@ -327,6 +418,32 @@ class EventFleetPreparationTest(unittest.TestCase):
             [],
             [('fill', 9, SOURCE[3]), ('fill', 10, SOURCE[4]), ('fill', 11, SOURCE[5])],
         )
+
+    @patch('module.event.fleet_c_plan.first_fleet_requires_heavy_cruiser', return_value=True)
+    @patch('module.event.fleet_c_plan.second_fleet_requires_battleship', return_value=False)
+    def test_c_run_adds_only_required_slot_four_heavy_cruiser_and_preserves_source(
+            self, _requirement, _heavy_cruiser):
+        prep = object.__new__(EventFleetPreparation)
+        prep.config = config_for('C1')
+        prep.config._event_source_roster = SOURCE
+        prep.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype='uint8'))
+        initial = [{'name': '主力', 'level': 100}, None, None,
+                   {'name': '唐斯', 'level': 125}, None, None] + SOURCE
+        final = [{'name': '主力', 'level': 100}, None, None,
+                 {'name': '唐斯', 'level': 125}, {'name': '波特兰', 'level': 125}, None] + SOURCE
+        prep.read_roster = Mock(side_effect=(initial, final))
+        prep._stable_total_stats_satisfied = Mock(return_value=True)
+        prep._fill_slot = Mock()
+        prep._clear_fleet = Mock()
+        fleets = [SimpleNamespace(is_hard=Mock(return_value=True), raise_hard_not_satisfied=Mock())
+                  for _ in range(2)]
+
+        self.assertTrue(prep.run(*fleets))
+        prep._fill_slot.assert_called_once_with(
+            4, heavy_cruiser=True, excluded={ship['name'] for ship in SOURCE}, read_index=4)
+        prep._clear_fleet.assert_not_called()
+        self.assertEqual(prep.config._event_source_roster, SOURCE)
+        self.assertTrue(c_roster_matches(final, SOURCE, require_heavy_cruiser=True))
 
     def test_clear_fleet_does_not_click_when_stable_levels_are_empty(self):
         prep = object.__new__(EventFleetPreparation)
