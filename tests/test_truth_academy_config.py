@@ -14,7 +14,6 @@ from module.config.deep import deep_get
 
 
 EVENT = 'coalition_20261124'
-LEGACY_EVENT = 'coalition_20260723'
 PROFILES = ('alas', 'alas2')
 
 
@@ -81,8 +80,8 @@ class TruthAcademyConfigIntegrationTest(unittest.TestCase):
             for server in ('en', 'jp', 'tw'):
                 with self.subTest(task=task, server=server):
                     options = args[task]['Campaign']['Event']['option_' + server]
-                    expected = LEGACY_EVENT if server == 'tw' else EVENT
-                    self.assertIn(expected, options)
+                    # TW joined this event in the Dec 3 upstream registration.
+                    self.assertIn(EVENT, options)
 
                     # Native schema owns current locale options; migrations stay valid.
                     _, _, current = self.read_production('alas')
@@ -97,7 +96,7 @@ class TruthAcademyConfigIntegrationTest(unittest.TestCase):
                     migrated = self.updater.config_update(foreign)
                     selected = deep_get(migrated, '{}.Campaign.Event'.format(task))
                     self.assertIn(selected, options)
-                    self.assertEqual(selected, expected)
+                    self.assertEqual(selected, EVENT)
 
     def test_zero_pt_limit_does_not_call_coalition_ocr(self):
         for profile in PROFILES:
