@@ -284,7 +284,8 @@ class EventFleetPreparationTest(unittest.TestCase):
         prep._recommend.assert_called_once_with(submarine)
         submarine.raise_hard_not_satisfied.assert_called_once()
 
-    def test_c_run_clears_source_ship_before_filling_second_and_preserves_partial_source(self):
+    @patch('module.event.fleet_c_plan.second_fleet_requires_battleship', return_value=False)
+    def test_c_run_clears_source_ship_before_filling_second_and_preserves_partial_source(self, _requirement):
         def run_case(current, final, expected_clear, expected_fills):
             prep = object.__new__(EventFleetPreparation)
             prep.config = config_for('C1')

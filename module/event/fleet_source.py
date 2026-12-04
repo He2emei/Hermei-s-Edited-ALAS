@@ -11,6 +11,7 @@ from module.base.button import Button
 from module.retire.dock import Dock
 import module.config.server as server
 from module.ui.page import page_fleet
+from module.os.training_ui import CATALOG
 
 
 FLEET_SELECTOR_CLICK = (220, 622)
@@ -69,6 +70,9 @@ def normalize_ship_name(name: str) -> str:
     return re.sub(r'[^\u3400-\u9fffA-Za-z0-9]', '', name)
 
 
+KNOWN_EVENT_SHIP_NAMES = {normalize_ship_name(name) for name in CATALOG}
+
+
 class EventFleetSource(Dock):
     """Read the six ships in an event formation without changing fleet contents."""
 
@@ -77,9 +81,66 @@ class EventFleetSource(Dock):
 
     @staticmethod
     def _name_areas():
-        # Exclude the side ornaments; they are especially harmful to pink
-        # names such as 新泽西 while the inner 126px retains the full text.
+        # Preserve the historical ROI for callers; _read_card_name adds
+        # independent full-width and 5px inset reads to avoid truncation.
         return [(x + 15, CARD_NAME_Y[0], x + CARD_WIDTH - 15, CARD_NAME_Y[1]) for x in CARD_X]
+
+    def _read_card_name(self, x):
+        y1, y2 = CARD_NAME_Y
+        areas = [(x + inset, y1, x + CARD_WIDTH - inset, y2) for inset in (15, 5, 0)]
+        values = EventFleetNameOcr(areas, lang='cnocr', name='EventFleetSourceNameVote').ocr(self.device.image)
+        votes = {}
+        for value in values:
+            value = normalize_ship_name(value)
+            if value:
+                votes[value] = votes.get(value, 0) + 1
+
+        # The left frame ornament is OCRed as the prefix "一" on this one
+        # verified source card. Recover only when a separate center crop votes
+        # for the exact catalog name; do not strip leading characters generally.
+        if votes.get('一前卫', 0) >= 2:
+            centers = Ocr([(x + 32, y1, x + 97, y2),
+                           (x + 37, y1, x + 102, y2),
+                           (x + 37, y1 + 1, x + 104, y2)], lang='cnocr',
+                          name='EventFleetSourceDecoratedName').ocr(self.device.image)
+            if '前卫' in KNOWN_EVENT_SHIP_NAMES and sum(
+                    normalize_ship_name(value) == '前卫' for value in centers) >= 2:
+                return '前卫'
+            return ''
+
+        # A recognized II-name prefix is never allowed to degrade to the base
+        # name when its independent suffix cannot be confirmed.
+        roman_prefixes = Ocr([(x + 32, y1, x + 97, y2),
+                              (x + 37, y1, x + 102, y2),
+                              (x + 30, y1, x + 99, y2)], lang='cnocr',
+                             name='EventFleetSourceRomanPrefix').ocr(self.device.image)
+        prefix_counts = {}
+        for value in roman_prefixes:
+            value = normalize_ship_name(value)
+            if value:
+                prefix_counts[value] = prefix_counts.get(value, 0) + 1
+        prefixes = [prefix for prefix, count in prefix_counts.items()
+                    if count >= 2 and prefix + 'II' in KNOWN_EVENT_SHIP_NAMES]
+        if prefixes:
+            if len(prefixes) != 1:
+                return ''
+            suffixes = EventFleetNameOcr([(x + 87, y1 + 8, x + 137, y2 - 4),
+                                          (x + 92, y1 + 8, x + 142, y2 - 4),
+                                          (x + 82, y1 + 8, x + 137, y2 - 4)],
+                                         lang='cnocr', name='EventFleetSourceRomanSuffix').ocr(self.device.image)
+            if sum(str(value).strip() == 'II' for value in suffixes) >= 2:
+                return prefixes[0] + 'II'
+            return ''
+
+        ranked = sorted(votes.items(), key=lambda item: (-item[1], item[0]))
+        if not ranked or ranked[0][1] < 2 or (len(ranked) > 1 and ranked[0][1] <= ranked[1][1]):
+            return ''
+        # A catalog prefix that is also a distinct II identity is ambiguous
+        # unless the suffix reader positively established the full identity.
+        if any(name.startswith(ranked[0][0]) and name != ranked[0][0]
+               and name.endswith('II') for name in KNOWN_EVENT_SHIP_NAMES):
+            return ''
+        return ranked[0][0]
 
     @staticmethod
     def _level_areas():
@@ -176,9 +237,8 @@ class EventFleetSource(Dock):
         raise RequestHumanTakeover(f'Unable to confirm event fleet {fleet_index}')
 
     def _read_cards(self):
-        names = EventFleetNameOcr(self._name_areas(), lang='cnocr', name='EventFleetSourceNames').ocr(self.device.image)
+        names = [self._read_card_name(x) for x in CARD_X]
         levels = LevelOcr(self._level_areas(), name='EventFleetSourceLevels').ocr(self.device.image)
-        names = [normalize_ship_name(name) for name in names]
         if len(names) != 6 or len(levels) != 6:
             return None
         if not all(names) or not all(isinstance(level, int) and 1 <= level <= 125 for level in levels):
@@ -216,8 +276,11 @@ class EventFleetSource(Dock):
         if cards is None:
             raise RequestHumanTakeover('Unable to read six consistent event fleet cards')
 
+        from module.event.fleet_c_plan import verified_source_battleships
+        battleships = verified_source_battleships(self, cards)
         names, levels = cards
         return [
-            {'name': name, 'level': level, 'side': 'main' if index < 3 else 'vanguard'}
+            {'name': name, 'level': level, 'side': 'main' if index < 3 else 'vanguard',
+             '_event_ship_type': 'battleship' if index in battleships else None}
             for index, (name, level) in enumerate(zip(names, levels))
         ]

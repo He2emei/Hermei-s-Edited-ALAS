@@ -1,0 +1,49 @@
+import unittest
+from unittest.mock import patch
+import numpy as np
+
+from module.event.fleet_c_plan import c_source_for_battleship_slot, source_battleship_indices, verified_source_battleships, second_fleet_requires_battleship
+from module.exception import RequestHumanTakeover
+
+
+class TestCSourcePlan(unittest.TestCase):
+    def source(self):
+        return [dict(name=str(i), level=125, side='main' if i < 3 else 'vanguard',
+                     _event_ship_type='battleship' if i == 2 else None) for i in range(6)]
+
+    def test_same_six_ships_only_order_changes(self):
+        source = self.source()
+        result = c_source_for_battleship_slot(source)
+        self.assertEqual([x['name'] for x in result], ['2', '0', '1', '3', '4', '5'])
+        self.assertEqual(sorted(result, key=lambda x:x['name']), source)
+        self.assertEqual([x['name'] for x in source], list('012345'))
+
+    def test_no_observed_bb_rejected(self):
+        source = self.source();source[2]['_event_ship_type'] = None
+        with self.assertRaises(RequestHumanTakeover):c_source_for_battleship_slot(source)
+
+    def test_duplicate_identity_and_wrong_side_rejected(self):
+        source=self.source();source[5]['name']='0'
+        with self.assertRaises(RequestHumanTakeover):c_source_for_battleship_slot(source)
+        source=self.source();source[2]['side']='vanguard'
+        with self.assertRaises(RequestHumanTakeover):c_source_for_battleship_slot(source)
+
+    def test_uniform_and_wrong_shape_are_not_badges(self):
+        for image in [np.zeros((720,1280,3),dtype=np.uint8),np.full((720,1280,3),255,dtype=np.uint8),np.zeros((10,10,3),dtype=np.uint8)]:
+            self.assertEqual(source_battleship_indices(image),())
+
+    def test_new_frames_and_roster_change_fail_closed(self):
+        from types import SimpleNamespace
+        reader=SimpleNamespace(device=SimpleNamespace(screenshot=lambda:None,image=np.zeros((720,1280,3),dtype=np.uint8)),_read_cards=lambda:('changed',))
+        with self.assertRaises(RequestHumanTakeover):verified_source_battleships(reader,('original',))
+
+    def test_requirement_conflict_and_non_preparation_rejected(self):
+        from types import SimpleNamespace
+        main=SimpleNamespace(device=SimpleNamespace(screenshot=lambda:None,image=np.zeros((720,1280,3),dtype=np.uint8)),_at_preparation=lambda:False)
+        with self.assertRaises(RequestHumanTakeover):second_fleet_requires_battleship(main)
+        main._at_preparation=lambda:True
+        with patch('module.event.fleet_c_plan._matches',side_effect=[True,False]):
+            with self.assertRaises(RequestHumanTakeover):second_fleet_requires_battleship(main)
+
+
+if __name__ == '__main__':unittest.main()
