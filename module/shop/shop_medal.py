@@ -233,14 +233,35 @@ class MedalShop2_250814(ShopClerk, ShopStatus):
             raise RequestHumanTakeover('Monthly medal receipt: invalid {}'.format(label))
         return int(value)
 
+    def _monthly_shop_page_confirmed(self):
+        return (isinstance(self.device.image, np.ndarray)
+                and self.device.image.shape[:2] == (720, 1280)
+                and self.match_template_color(TAB_MEDAL, offset=(20, 20))
+                and self.match_template_color(NAV_MONTHLY, offset=(20, 20)))
+
     def _monthly_require_shop_page(self):
-        if (not isinstance(self.device.image, np.ndarray)
-                or self.device.image.shape[:2] != (720, 1280)
-                or not self.match_template_color(TAB_MEDAL, offset=(20, 20))
-                or not self.match_template_color(NAV_MONTHLY, offset=(20, 20))):
+        if not self._monthly_shop_page_confirmed():
             self._monthly_takeover('the selected monthly medal page is not confirmed')
 
     def _monthly_stable_currency(self, allow_zero=False):
+        if allow_zero:
+            previous = None
+            for observation in range(6):
+                if observation:
+                    self.device.sleep(0.25)
+                self.device.screenshot()
+                if self._monthly_shop_page_confirmed():
+                    current = self._monthly_integer(
+                        self.status_get_medal(), 'currency reading', allow_zero=True)
+                    if previous is not None:
+                        if current != previous:
+                            self._monthly_takeover('currency did not match across two frames')
+                        return current
+                    previous = current
+                else:
+                    previous = None
+            self._monthly_takeover('monthly medal page and currency did not stabilize')
+
         self._monthly_require_shop_page()
         first = self.status_get_medal()
         self.device.screenshot()
