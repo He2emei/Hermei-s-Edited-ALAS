@@ -245,20 +245,6 @@ class EventFleetSourceTest(unittest.TestCase):
         self.assertFalse(prep._is_truncated_name_shortlist(Counter({'葛兹冯伯利': 1}), 125, target))
         self.assertFalse(prep._is_truncated_name_shortlist(Counter({'葛兹冯伯利欣根': 2}), 125, target))
 
-    def test_truncated_name_detail_checks_are_bounded_and_exact(self):
-        prep = object.__new__(EventFleetPreparation)
-        target = {'name': '葛兹冯伯利欣根', 'level': 125}
-        self.assertTrue(prep._detail_identity_matches(target.copy(), target))
-        self.assertFalse(prep._detail_identity_matches({'name': '另一艘船', 'level': 125}, target))
-        self.assertFalse(prep._detail_identity_matches({'name': target['name'], 'level': 124}, target))
-        prep._check_dock_detail_budget(2, 2)
-        with self.assertRaises(RequestHumanTakeover):
-            prep._check_dock_detail_budget(3, 0)
-        with self.assertRaises(RequestHumanTakeover):
-            prep._check_dock_detail_budget(1, 4)
-        with self.assertRaises(RequestHumanTakeover):
-            prep._ensure_unique_detail_match([(None, target), (None, target)], target)
-
     def test_shared_detail_identity_reader_uses_real_full_title_fixture(self):
         image = cv2.imread(str(DETAIL_FIXTURE), cv2.IMREAD_COLOR)
         self.assertIsNotNone(image)
@@ -266,66 +252,118 @@ class EventFleetSourceTest(unittest.TestCase):
         prep.device = SimpleNamespace(image=cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
         self.assertEqual(prep._read_detail_identity_frame(), {'name': '关岛', 'level': 125})
 
-    def test_truncated_name_probe_requires_unselected_dock_and_returns_without_selecting(self):
+    def test_provisional_candidate_requires_fresh_unselected_same_dock_page(self):
         prep = object.__new__(EventFleetPreparation)
         card = SimpleNamespace(area=(0, 0, 138, 204))
         image = np.zeros((720, 1280, 3), dtype='uint8')
-        prep.device = SimpleNamespace(image=image, screenshot=Mock(), long_click=Mock(),
-                                      click=Mock(), sleep=Mock())
+        prep.device = SimpleNamespace(image=image, screenshot=Mock(), click=Mock(), sleep=Mock())
         prep.appear = Mock(return_value=True)
         prep._dock_is_unselected = Mock(return_value=True)
-        prep._read_open_detail_identity = Mock(return_value={'name': '其他舰船', 'level': 125})
         prep._dock_page_signature = Mock(return_value='same-page')
         with patch('module.event.fleet_preparation.dock_cards', return_value=[card]):
-            identity = prep._inspect_dock_shortlist_card(0, card, 'same-page')
-        self.assertEqual(identity, {'name': '其他舰船', 'level': 125})
-        prep.device.long_click.assert_called_once_with(card, duration=(1.5, 1.7))
-        self.assertEqual(prep.device.click.call_count, 1)
-        self.assertIs(prep.device.click.call_args[0][0], __import__(
-            'module.ui.assets', fromlist=['BACK_ARROW']).BACK_ARROW)
+            prep._verify_provisional_dock_candidate(0, card, 'same-page')
+        prep._dock_is_unselected.assert_called_once()
+        prep.device.click.assert_not_called()
 
-    def test_truncated_name_probe_refuses_non_dock_or_selected_state(self):
+    def test_provisional_candidate_refuses_changed_signature_or_selected_state(self):
         prep = object.__new__(EventFleetPreparation)
         card = SimpleNamespace(area=(0, 0, 138, 204))
         image = np.zeros((720, 1280, 3), dtype='uint8')
-        prep.device = SimpleNamespace(image=image, screenshot=Mock(), long_click=Mock(),
-                                      click=Mock(), sleep=Mock())
+        prep.device = SimpleNamespace(image=image, screenshot=Mock(), click=Mock(), sleep=Mock())
         prep._dock_is_unselected = Mock(return_value=False)
-        with self.assertRaises(RequestHumanTakeover):
-            prep._inspect_dock_shortlist_card(0, card, 'same-page')
-        prep.device.long_click.assert_not_called()
-        prep.device.click.assert_not_called()
-
-    def test_truncated_name_probe_takes_over_if_dock_does_not_return_unselected(self):
-        prep = object.__new__(EventFleetPreparation)
-        card = SimpleNamespace(area=(0, 0, 138, 204))
-        image = np.zeros((720, 1280, 3), dtype='uint8')
-        prep.device = SimpleNamespace(image=image, screenshot=Mock(), long_click=Mock(),
-                                      click=Mock(), sleep=Mock())
-        prep.appear = Mock(return_value=True)
-        prep._dock_is_unselected = Mock(side_effect=[True] + [False] * 40)
-        prep._read_open_detail_identity = Mock(return_value={'name': '目标', 'level': 125})
-        prep._dock_page_signature = Mock(return_value='same-page')
         with patch('module.event.fleet_preparation.dock_cards', return_value=[card]):
             with self.assertRaises(RequestHumanTakeover):
-                prep._inspect_dock_shortlist_card(0, card, 'same-page')
-        prep.device.long_click.assert_called_once()
-        self.assertEqual(prep.device.click.call_count, 1)  # back only; never selects a candidate
+                prep._verify_provisional_dock_candidate(0, card, 'same-page')
+        prep.device.click.assert_not_called()
 
-    def test_truncated_name_probe_does_not_click_through_unknown_arrival(self):
-        prep = object.__new__(EventFleetPreparation)
-        card = SimpleNamespace(area=(0, 0, 138, 204))
-        image = np.zeros((720, 1280, 3), dtype='uint8')
-        prep.device = SimpleNamespace(image=image, screenshot=Mock(), long_click=Mock(),
-                                      click=Mock(), sleep=Mock())
         prep._dock_is_unselected = Mock(return_value=True)
-        prep.appear = Mock(return_value=False)
-        prep._dock_page_signature = Mock(return_value='same-page')
+        prep._dock_page_signature = Mock(return_value='changed-page')
         with patch('module.event.fleet_preparation.dock_cards', return_value=[card]):
             with self.assertRaises(RequestHumanTakeover):
-                prep._inspect_dock_shortlist_card(0, card, 'same-page')
-        prep.device.long_click.assert_called_once()
+                prep._verify_provisional_dock_candidate(0, card, 'same-page')
+
+    def test_provisional_candidate_is_c_source_only_and_final_detail_must_match(self):
+        target = {'name': '葛兹冯伯利欣根', 'level': 125}
+        prep = object.__new__(EventFleetPreparation)
+        prep.config = SimpleNamespace(EventFleet_AutoPrepare=True, Scheduler_Command='Event',
+                                      Campaign_Event='event_20260912_cn', Campaign_Name='C1',
+                                      _event_source_roster=[target])
+        prep._at_preparation = Mock(return_value=True)
+        prep._slot = Mock(return_value=Mock())
+        prep._wait = Mock()
+        prep._find_ship = Mock(return_value=(Mock(), target, True))
+        prep._read_slot = Mock(return_value={'name': '错误舰名', 'level': 125})
+        prep.device = SimpleNamespace(click=Mock(), sleep=Mock())
+
+        with self.assertRaisesRegex(RequestHumanTakeover, 'Provisional event source identity differs'):
+            prep._fill_slot(6, target, allow_provisional=True)
+        prep._find_ship.assert_called_once_with(
+            target, auxiliary=False, excluded=(), allow_provisional=True)
+        prep._read_slot.assert_called_once_with(6)
+
+        prep.device.click.reset_mock()
+        prep._find_ship.reset_mock()
+        with self.assertRaisesRegex(RequestHumanTakeover, 'restricted to C source slots'):
+            prep._fill_slot(5, target, allow_provisional=True)
+        prep._find_ship.assert_not_called()
         prep.device.click.assert_not_called()
+
+        for stage, configured_source, supplied_target in (
+                ('D1', [target], target),
+                ('C1', [], target),
+                ('C1', [target], None)):
+            prep.config = SimpleNamespace(EventFleet_AutoPrepare=True, Scheduler_Command='Event',
+                                          Campaign_Event='event_20260912_cn', Campaign_Name=stage,
+                                          _event_source_roster=configured_source)
+            with self.subTest(stage=stage, source=configured_source, target=supplied_target):
+                with self.assertRaisesRegex(RequestHumanTakeover, 'restricted to C source slots'):
+                    prep._fill_slot(6, supplied_target, allow_provisional=True)
+
+    def test_find_ship_requires_explicit_provisional_flag_and_unique_prefix_page(self):
+        target = {'name': '葛兹冯伯利欣根', 'level': 125}
+        card = SimpleNamespace(area=(0, 0, 138, 204))
+
+        def make_preparation(cards):
+            prep = object.__new__(EventFleetPreparation)
+            prep.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype='uint8'),
+                                          screenshot=Mock(), drag=Mock(), click_record_clear=Mock())
+            prep.appear = Mock(return_value=False)
+            prep.dock_favourite_set = Mock()
+            prep.dock_filter_set = Mock()
+            prep.dock_sort_method_dsc_set = Mock()
+            prep._dock_is_unselected = Mock(return_value=True)
+            return prep
+
+        prep = make_preparation([card])
+        with patch('module.event.fleet_preparation.DOCK_SCROLL.set_top'), \
+                patch('module.event.fleet_preparation.DOCK_SCROLL.at_bottom', return_value=True), \
+                patch('module.event.fleet_preparation.dock_cards', return_value=[card]), \
+                patch.object(Ocr, 'ocr', return_value=['葛兹冯伯利']), \
+                patch.object(EventFleetNameOcr, 'ocr', return_value=['葛兹冯伯利']), \
+                patch.object(LevelOcr, 'ocr', return_value=[125]):
+            with self.assertRaisesRegex(RequestHumanTakeover, 'candidate not found'):
+                prep._find_ship(target)
+        prep._dock_is_unselected.assert_not_called()
+
+        prep = make_preparation([card])
+        with patch('module.event.fleet_preparation.DOCK_SCROLL.set_top'), \
+                patch('module.event.fleet_preparation.dock_cards', return_value=[card]), \
+                patch.object(Ocr, 'ocr', return_value=['葛兹冯伯利']), \
+                patch.object(EventFleetNameOcr, 'ocr', return_value=['葛兹冯伯利']), \
+                patch.object(LevelOcr, 'ocr', return_value=[125]):
+            result = prep._find_ship(target, allow_provisional=True)
+        self.assertEqual(result, (card, target, True))
+        prep._dock_is_unselected.assert_called_once()
+
+        second = SimpleNamespace(area=(160, 0, 298, 204))
+        prep = make_preparation([card, second])
+        with patch('module.event.fleet_preparation.DOCK_SCROLL.set_top'), \
+                patch('module.event.fleet_preparation.dock_cards', return_value=[card, second]), \
+                patch.object(Ocr, 'ocr', return_value=['葛兹冯伯利', '葛兹冯伯利']), \
+                patch.object(EventFleetNameOcr, 'ocr', return_value=['葛兹冯伯利', '葛兹冯伯利']), \
+                patch.object(LevelOcr, 'ocr', return_value=[125, 125]):
+            with self.assertRaisesRegex(RequestHumanTakeover, 'Ambiguous truncated event fleet name'):
+                prep._find_ship(target, allow_provisional=True)
 
     @unittest.skipUnless(PRIVATE_SOURCE_FIXTURE.exists(), 'private source frame unavailable')
     def test_private_source_frame_preserves_custom_names_and_long_catalog_names(self):

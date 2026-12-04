@@ -94,13 +94,13 @@ class EventCampaignIntegrationTest(unittest.TestCase):
         prep.device = SimpleNamespace(click=Mock(), sleep=Mock())
         prep._at_preparation = Mock(return_value=True)
         prep._wait = Mock()
-        prep._find_ship = Mock(return_value=(object(), chosen))
+        prep._find_ship = Mock(return_value=(object(), chosen, False))
         prep._read_slot = Mock(return_value=chosen)
 
         result = prep._fill_slot(5, auxiliary=True, read_index=3)
 
         self.assertEqual(result, chosen)
-        prep._find_ship.assert_called_once_with(None, auxiliary=True, excluded=())
+        prep._find_ship.assert_called_once_with(None, auxiliary=True, excluded=(), allow_provisional=False)
         prep._read_slot.assert_called_once_with(3)
         self.assertEqual(prep.device.click.call_count, 3)
 
