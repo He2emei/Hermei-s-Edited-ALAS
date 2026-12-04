@@ -50,9 +50,6 @@ def is_auxiliary_destroyer(name):
 
 
 class EventFleetPreparation(Dock):
-    _DOCK_DETAIL_MAX_PER_PAGE = 2
-    _DOCK_DETAIL_MAX_PER_SCAN = 4
-
     def __init__(self, main):
         super().__init__(main.config, main.device)
         self.main = main
@@ -200,7 +197,7 @@ class EventFleetPreparation(Dock):
                       name='EventPreparedLevel').ocr(self.device.image)
         return {'name': name, 'level': level}
 
-    def _read_open_detail_identity(self, *, allow_unknown=False):
+    def _read_open_detail_identity(self):
         """Read a stable full title/level while positively on ship details."""
         previous = None
         result = None
@@ -210,7 +207,7 @@ class EventFleetPreparation(Dock):
                 raise RequestHumanTakeover('Event ship identity read left the verified detail page')
             current = self._read_detail_identity_frame()
             name, level = current['name'], current['level']
-            if (allow_unknown or name) and 1 <= level <= 125 and current == previous:
+            if name and 1 <= level <= 125 and current == previous:
                 result = current
                 break
             previous = current
@@ -220,14 +217,13 @@ class EventFleetPreparation(Dock):
         levels = self._stable_levels()
         return [self._read_slot(i) if value else None for i, value in enumerate(levels)]
 
-    def _find_ship(self, target, *, auxiliary=False, excluded=()):
+    def _find_ship(self, target, *, auxiliary=False, excluded=(), allow_provisional=False):
         self.dock_favourite_set(False)
         self.dock_filter_set(index='dd' if auxiliary else ('main' if target is None else 'all'),
                              faction='eagle' if auxiliary else 'all')
         self.dock_sort_method_dsc_set(True)
         DOCK_SCROLL.set_top(main=self)
         previous = None
-        detail_inspections = 0
         for page in range(80):
             self.device.screenshot()
             if self.appear(DOCK_EMPTY, offset=(20, 20)):
@@ -273,25 +269,19 @@ class EventFleetPreparation(Dock):
             if candidates:
                 if target and len(candidates) != 1:
                     raise RequestHumanTakeover('Ambiguous duplicate event ship: ' + target['name'])
-                return candidates[0]
+                return candidates[0][0], candidates[0][1], False
 
-            if target and len(target['name']) >= 6:
+            if allow_provisional and target and len(target['name']) >= 6:
                 prefix_candidates = []
                 for index, (vote, level) in enumerate(zip(votes, levels)):
                     if self._is_truncated_name_shortlist(vote, level, target):
                         prefix_candidates.append((index, cards[index]))
-                self._check_dock_detail_budget(len(prefix_candidates), detail_inspections)
-                verified = []
-                for card_index, card in prefix_candidates:
-                    detail_inspections += 1
-                    identity = self._inspect_dock_shortlist_card(
-                        card_index, card, page_signature,
-                    )
-                    if self._detail_identity_matches(identity, target):
-                        verified.append((card, identity))
-                self._ensure_unique_detail_match(verified, target)
-                if verified:
-                    return verified[0]
+                if len(prefix_candidates) > 1:
+                    raise RequestHumanTakeover('Ambiguous truncated event fleet name: ' + target['name'])
+                if prefix_candidates:
+                    card_index, card = prefix_candidates[0]
+                    self._verify_provisional_dock_candidate(card_index, card, page_signature)
+                    return card, {'name': target['name'], 'level': target['level']}, True
 
             signature = tuple((tuple(sorted(vote)), level) for vote, level in zip(votes, levels))
             if DOCK_SCROLL.at_bottom(main=self) or signature == previous:
@@ -331,43 +321,15 @@ class EventFleetPreparation(Dock):
         return any(count >= 2 and len(prefix) >= 4 and prefix != name and name.startswith(prefix)
                    for prefix, count in votes.items())
 
-    def _check_dock_detail_budget(self, page_candidates, completed):
-        if page_candidates > self._DOCK_DETAIL_MAX_PER_PAGE \
-                or completed + page_candidates > self._DOCK_DETAIL_MAX_PER_SCAN:
-            raise RequestHumanTakeover('Event dock truncated-name details exceeded the bounded identity checks')
-
-    @staticmethod
-    def _detail_identity_matches(identity, target):
-        return identity == {'name': target['name'], 'level': target['level']}
-
-    @staticmethod
-    def _ensure_unique_detail_match(matches, target):
-        if len(matches) > 1:
-            raise RequestHumanTakeover('Ambiguous duplicate event ship: ' + target['name'])
-
-    def _inspect_dock_shortlist_card(self, card_index, card, page_signature):
+    def _verify_provisional_dock_candidate(self, card_index, card, page_signature):
         self.device.screenshot()
         if not self._dock_is_unselected():
-            raise RequestHumanTakeover('Event truncated-name inspection requires an unselected dock')
+            raise RequestHumanTakeover('Event provisional candidate requires an unselected dock')
         current_cards = dock_cards(self.device.image)
         if not current_cards or self._dock_page_signature(self.device.image, current_cards) != page_signature:
-            raise RequestHumanTakeover('Event dock changed before truncated-name inspection')
+            raise RequestHumanTakeover('Event dock changed before provisional candidate confirmation')
         if not 0 <= card_index < len(current_cards) or current_cards[card_index].area != card.area:
-            raise RequestHumanTakeover('Event dock candidate moved before identity inspection')
-
-        self.device.long_click(current_cards[card_index], duration=(1.5, 1.7))
-        self._wait(lambda: self.appear(EQUIPMENT_OPEN, offset=(5, 5)),
-                   'truncated-name candidate details', attempts=12)
-        identity = self._read_open_detail_identity(allow_unknown=True)
-        self.device.screenshot()
-        if not self.appear(EQUIPMENT_OPEN, offset=(5, 5)):
-            raise RequestHumanTakeover('Event candidate details changed before returning to dock')
-        self.device.click(BACK_ARROW)
-        self._wait(self._dock_is_unselected, 'return to unchanged unselected dock')
-        current_cards = dock_cards(self.device.image)
-        if not current_cards or self._dock_page_signature(self.device.image, current_cards) != page_signature:
-            raise RequestHumanTakeover('Event dock did not return to the same page after identity inspection')
-        return identity
+            raise RequestHumanTakeover('Event dock candidate moved before provisional confirmation')
 
     def _resolve_dock_target_name(self, card, votes, target):
         name = target['name']
@@ -400,7 +362,15 @@ class EventFleetPreparation(Dock):
             return expected_prefix + 'II'
         return None
 
-    def _fill_slot(self, index, target=None, *, auxiliary=False, excluded=(), read_index=None):
+    def _fill_slot(self, index, target=None, *, auxiliary=False, excluded=(), read_index=None,
+                   allow_provisional=False):
+        if allow_provisional:
+            source = getattr(self.config, '_event_source_roster', ())
+            allowed = event_fleet_stage(self.config)
+            if not (allowed and allowed.startswith('c') and index >= 6 and target and not auxiliary
+                    and any((ship.get('name'), ship.get('level')) ==
+                            (target.get('name'), target.get('level')) for ship in source)):
+                raise RequestHumanTakeover('Provisional event ship selection is restricted to C source slots')
         if not self._at_preparation():
             raise RequestHumanTakeover('Refusing ship selection outside fleet preparation')
         for attempt in range(3):
@@ -412,13 +382,18 @@ class EventFleetPreparation(Dock):
             except RequestHumanTakeover:
                 if attempt == 2 or not self._at_preparation():
                     raise
-        card, chosen = self._find_ship(target, auxiliary=auxiliary, excluded=excluded)
+        card, chosen, provisional = self._find_ship(
+            target, auxiliary=auxiliary, excluded=excluded,
+            allow_provisional=allow_provisional,
+        )
         self.device.click(card)
         self._wait(lambda: OCR_DOCK_SELECTED.ocr(self.device.image)[0] == 1, 'one selected ship')
         # Event selection places Confirm left of the ordinary dock's button.
         self.device.click(point_button(1015, 670, 'EVENT_DOCK_CONFIRM'))
         self._wait(self._at_preparation, 'confirmed ship selection')
         actual = self._read_slot(index if read_index is None else read_index)
+        if provisional and actual != {'name': target['name'], 'level': target['level']}:
+            raise RequestHumanTakeover(f'Provisional event source identity differs: expected {target}, got {actual}')
         if actual != chosen:
             raise RequestHumanTakeover(f'Event fleet selection differs: wanted {chosen}, got {actual}')
         return actual
@@ -489,7 +464,7 @@ class EventFleetPreparation(Dock):
                     current[6:] = [None] * 6
                 for index, ship in enumerate(source, 6):
                     if current[index] is None:
-                        self._fill_slot(index, ship)
+                        self._fill_slot(index, ship, allow_provisional=True)
                 if not mains:
                     self._fill_slot(0, excluded=excluded)
                 # The first empty C vanguard slot can be restricted to cruisers.
