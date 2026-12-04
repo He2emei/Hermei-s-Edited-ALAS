@@ -22,6 +22,8 @@ EVENT_TASKS = {'Event', 'Event2', 'EventC', 'EventD', 'EventSp'}
 SLOT_X = (391, 494, 597, 707, 810, 911)
 SLOT_Y = (178, 292)
 KNOWN_SHIP_NAMES = {normalize_ship_name(name) for name in CATALOG}
+KNOWN_MAIN_SHIP_NAMES = {normalize_ship_name(name) for name, data in CATALOG.items()
+                         if data.get('type') in (4, 5, 6, 7, 10, 12, 13)}
 
 
 def event_fleet_stage(config):
@@ -47,6 +49,14 @@ def c_roster_matches(current, source):
 
 def is_auxiliary_destroyer(name):
     return re.sub(r'[.·]?改$', '', normalize_ship_name(name)) in {'唐斯', '卡辛'}
+
+
+def c_standby_identity_eligible(actual, chosen, auxiliary, excluded):
+    """No specific name was requested: validate the actual full detail identity/role."""
+    name = actual.get('name', '')
+    role_ok = is_auxiliary_destroyer(name) if auxiliary else name in KNOWN_MAIN_SHIP_NAMES
+    return bool(role_ok and name not in excluded and actual.get('level') == chosen.get('level')
+                and isinstance(actual.get('level'), int) and 1 <= actual['level'] <= 125)
 
 
 class EventFleetPreparation(Dock):
@@ -254,7 +264,10 @@ class EventFleetPreparation(Dock):
                     matches = [n for n in vote if is_auxiliary_destroyer(n)]
                     name = matches[0] if len(matches) == 1 else ''
                 else:
-                    matches = [n for n in vote if n in KNOWN_SHIP_NAMES and n not in excluded]
+                    # A clipped base label must not select an excluded II
+                    # source ship as the otherwise arbitrary standby main.
+                    matches = [n for n in vote if n in KNOWN_SHIP_NAMES and n not in excluded
+                               and n + 'II' not in excluded]
                     name = matches[0] if len(matches) == 1 else ''
                 names.append(name)
             candidates = []
@@ -392,6 +405,11 @@ class EventFleetPreparation(Dock):
         self.device.click(point_button(1015, 670, 'EVENT_DOCK_CONFIRM'))
         self._wait(self._at_preparation, 'confirmed ship selection')
         actual = self._read_slot(index if read_index is None else read_index)
+        stage = event_fleet_stage(self.config)
+        if target is None and stage and stage.startswith('c'):
+            if not c_standby_identity_eligible(actual, chosen, auxiliary, excluded):
+                raise RequestHumanTakeover('Event C standby detail identity does not satisfy the requested role')
+            return actual
         if provisional and actual != {'name': target['name'], 'level': target['level']}:
             raise RequestHumanTakeover(f'Provisional event source identity differs: expected {target}, got {actual}')
         if actual != chosen:
