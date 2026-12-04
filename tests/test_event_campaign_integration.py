@@ -90,6 +90,8 @@ class EventCampaignIntegrationTest(unittest.TestCase):
 
     def test_c_auxiliary_fill_uses_unrestricted_slot_and_reads_physical_slot_four(self):
         prep = object.__new__(EventFleetPreparation)
+        prep.config = SimpleNamespace(EventFleet_AutoPrepare=True, Scheduler_Command='Event',
+                                      Campaign_Event='event_test', Campaign_Name='C1')
         chosen = {'name': '唐斯', 'level': 125}
         prep.device = SimpleNamespace(click=Mock(), sleep=Mock())
         prep._at_preparation = Mock(return_value=True)

@@ -7,6 +7,18 @@ from module.exception import RequestHumanTakeover
 
 
 class TestCSourcePlan(unittest.TestCase):
+    def test_arbitrary_c_standby_uses_verified_full_identity_not_noisy_card_label(self):
+        from module.event.fleet_preparation import c_standby_identity_eligible
+        chosen = {'name': '约克城', 'level': 125}
+        actual = {'name': '约克城II', 'level': 125}
+        self.assertTrue(c_standby_identity_eligible(actual, chosen, False, set()))
+        self.assertFalse(c_standby_identity_eligible(actual, chosen, False, {'约克城II'}))
+        self.assertFalse(c_standby_identity_eligible({'name':'约克城II','level':120}, chosen, False, set()))
+        self.assertFalse(c_standby_identity_eligible({'name':'未知','level':125}, chosen, False, set()))
+        self.assertFalse(c_standby_identity_eligible({'name':'唐斯','level':125}, chosen, False, set()))
+        self.assertTrue(c_standby_identity_eligible({'name':'卡辛改','level':125}, chosen, True, set()))
+        self.assertFalse(c_standby_identity_eligible(actual, chosen, True, set()))
+
     def source(self):
         return [dict(name=str(i), level=125, side='main' if i < 3 else 'vanguard',
                      _event_ship_type='battleship' if i == 2 else None) for i in range(6)]
