@@ -67,6 +67,9 @@ class Config(ConfigBase):
     MAP_SWIPE_MULTIPLY_MAATOUCH = (1.152, 1.176)
     # ===== End of generated config =====
 
+    # CN: the top border can be lighter than 17 when the camera reaches a corner.
+    HOMO_EDGE_COLOR_RANGE = (0, 24)
+
 
 class Campaign(CampaignBase):
     MAP = MAP

@@ -89,7 +89,8 @@ class Config:
         'distance': 50,
         'wlen': 1000
     }
-    HOMO_EDGE_COLOR_RANGE = (0, 17)
+    # CN: the top border can be lighter than 17 when the camera reaches a corner.
+    HOMO_EDGE_COLOR_RANGE = (0, 24)
     HOMO_EDGE_HOUGHLINES_THRESHOLD = 300
     HOMO_STORAGE = ((9, 6), [(161.33, 112.693), (1183.478, 112.693), (12.779, 667.019), (1352.716, 667.019)])
 
