@@ -20,6 +20,11 @@ def campaign_event(server='cn', event=EVENT, current=None, available=True):
         config=SimpleNamespace(SERVER=server, Campaign_Event=event),
         ui_get_current_page=Mock(return_value=current),
         ui_goto=Mock(),
+        ui_goto_main=Mock(),
+        appear=Mock(return_value=True),
+        ui_click=Mock(),
+        ui_page_appear=Mock(return_value=True),
+        ui_additional=Mock(),
         is_event_entrance_available=Mock(return_value=available),
     )
 
@@ -73,16 +78,16 @@ class TruthAcademyRoutingTest(unittest.TestCase):
     def test_non_cn_truth_event_uses_native_upstream_route(self):
         app = campaign_event(server='en', current=page_campaign_menu)
         self.assertTrue(CampaignEvent.ui_goto_coalition(app))
-        self.assertEqual(app.ui_goto.call_args_list, [
-            unittest.mock.call(page_campaign_menu), unittest.mock.call(page_coalition)])
+        app.ui_goto_main.assert_called_once_with()
+        app.ui_click.assert_called_once()
+        self.assertIs(app.ui_click.call_args[1]['check_button'], page_coalition.check_button)
 
     def test_old_event_keeps_original_coalition_target(self):
         app = campaign_event(event='coalition_20260723', current=page_campaign_menu)
         self.assertTrue(CampaignEvent.ui_goto_coalition(app))
-        self.assertEqual(app.ui_goto.call_args_list, [
-            unittest.mock.call(page_campaign_menu),
-            unittest.mock.call(page_coalition),
-        ])
+        app.ui_goto_main.assert_called_once_with()
+        app.ui_click.assert_called_once()
+        self.assertIs(app.ui_click.call_args[1]['check_button'], page_coalition.check_button)
 
     def test_old_event_already_at_original_target_is_unchanged(self):
         app = campaign_event(event='coalition_20260723', current=page_coalition)
@@ -93,10 +98,9 @@ class TruthAcademyRoutingTest(unittest.TestCase):
     def test_non_cn_old_event_keeps_original_coalition_target(self):
         app = campaign_event(server='en', event='coalition_20260723', current=page_campaign_menu)
         self.assertTrue(CampaignEvent.ui_goto_coalition(app))
-        self.assertEqual(app.ui_goto.call_args_list, [
-            unittest.mock.call(page_campaign_menu),
-            unittest.mock.call(page_coalition),
-        ])
+        app.ui_goto_main.assert_called_once_with()
+        app.ui_click.assert_called_once()
+        self.assertIs(app.ui_click.call_args[1]['check_button'], page_coalition.check_button)
 
     def test_truth_pt_reader_reuses_native_upstream_digit_roi(self):
         from module.coalition.assets import VERITAS_PT_OCR

@@ -10,7 +10,7 @@ from module.coalition.truth_academy import (
     TRUTH_MAIN_ENTRANCE, TruthHomeShortcutReader,
 )
 from module.exception import RequestHumanTakeover
-from module.ui.page import page_main_white
+from module.ui.page import page_coalition, page_main, page_main_white
 
 
 EVENT = 'coalition_20261124'
@@ -108,13 +108,19 @@ class TruthHomeShortcutRoutingTest(unittest.TestCase):
     def test_non_cn_or_other_event_keeps_existing_native_route(self):
         for server, event in (('en', EVENT), ('cn', 'coalition_20260723')):
             app = route_coalition([], server=server, event=event)
-            app.ui_get_current_page = Mock(return_value=None)
+            app.ui_get_current_page = Mock(return_value=page_main)
             app.ui_goto = Mock()
+            app.ui_goto_main = Mock()
+            app.appear = Mock(return_value=True)
+            app.ui_click = Mock()
+            app.ui_page_appear = Mock(return_value=True)
+            app.ui_additional = Mock()
             app.is_event_entrance_available = Mock(return_value=True)
-            with patch('module.campaign.campaign_event.page_campaign_menu', object()), \
-                    patch('module.campaign.campaign_event.page_coalition', object()):
+            with patch('module.campaign.campaign_event.page_campaign_menu', object()):
                 self.assertTrue(Coalition.ui_goto_coalition(app))
-            app.ui_goto.assert_called()
+            app.ui_goto_main.assert_called_once_with()
+            app.ui_click.assert_called_once()
+            self.assertIs(app.ui_click.call_args[1]['check_button'], page_coalition.check_button)
             self.assertEqual(app.device.clicks, [])
 
     @unittest.skipUnless(ALAS_HOME.exists() and ALAS2_HOME.exists(), 'private recorded home frames unavailable')

@@ -18,7 +18,7 @@ class TestMapSwipeDistance(TestCase):
         for method in ('ADB', 'minitouch', 'MaaTouch'):
             cfg.Emulator_ControlMethod = method
             self.assertTrue(Camera._map_swipe(camera, (2, -1.5)))
-            np.testing.assert_allclose(camera.device.swipe_vector.call_args.args[0], [-304.7, 161.5905])
+            np.testing.assert_allclose(camera.device.swipe_vector.call_args[0][0], [-304.7, 161.5905])
         self.assertFalse(Camera._map_swipe(camera, (0.1, 0)))
         self.assertEqual(camera.update.call_count, 3)
         camera.view = SimpleNamespace(swipe_base=np.array([126., 87.]))
@@ -28,5 +28,5 @@ class TestMapSwipeDistance(TestCase):
                                    ('MaaTouch', cfg.MAP_SWIPE_MULTIPLY_MAATOUCH)]:
             cfg.Emulator_ControlMethod = method
             self.assertTrue(Camera._map_swipe(camera, (2, -1.5)))
-            np.testing.assert_allclose(camera.device.swipe_vector.call_args.args[0],
+            np.testing.assert_allclose(camera.device.swipe_vector.call_args[0][0],
                                        camera.view.swipe_base * multiplier * [-2, 1.5])

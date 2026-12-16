@@ -82,6 +82,7 @@ class AutoSearchRoleGateTest(unittest.TestCase):
     def make_enter_map_main(self, *, sidebar_ok=False, fleet_role_ok=True):
         main = MapOperation.__new__(MapOperation)
         main.config = SimpleNamespace(
+            MAP_HAS_MODE_SWITCH=False,
             campaign_name='GemsFarming',
             DropRecord_CombatRecord=False,
             StopCondition_MapAchievement='non_stop',

@@ -12,6 +12,21 @@ TRUTH_EVENT = 'coalition_20261124'
 
 
 class TruthAcademyStoryModeTest(unittest.TestCase):
+    def test_december_story_battles_settle_without_restarting_the_client(self):
+        from module.eventstory.eventstory_base import EventStoryBase
+        event = EventStoryBase.__new__(EventStoryBase)
+        event.config = SimpleNamespace(cross_get={'Event.Campaign.Event': 'event_20261216_cn'}.get)
+        self.assertFalse(event.allow_event_battle_kill_game)
+
+    def test_december_story_ignores_previous_coalition_selection(self):
+        from module.eventstory.eventstory import EventStory
+        values = {'Event.Campaign.Event': 'event_20261216_cn', 'Coalition.Campaign.Event': TRUTH_EVENT}
+        app = SimpleNamespace(config=SimpleNamespace(cross_get=values.get), device=Mock())
+        with patch('module.eventstory.eventstory.EventStoryBase') as base:
+            EventStory.run(app)
+        base.assert_called_once_with(config=app.config, device=app.device)
+        base.return_value.run.assert_called_once_with()
+
     def make_ui(self, server='cn'):
         ui = CoalitionUI.__new__(CoalitionUI)
         ui.config = SimpleNamespace(SERVER=server, Campaign_Event=TRUTH_EVENT)
@@ -93,7 +108,10 @@ class TruthAcademyStoryModeTest(unittest.TestCase):
                 patch.object(coalition_ui.VeritasSwitch, 'get', side_effect=['battle', 'story']):
             state = event.ui_goto_event_story()
         self.assertEqual(state, 'story')
-        event.ui_page_appear.assert_called_once_with(coalition_ui.page_coalition, offset=(20, 20))
+        self.assertEqual(event.ui_page_appear.call_args,
+                         unittest.mock.call(coalition_ui.page_coalition, offset=(20, 20)))
+        self.assertEqual(event.ui_page_appear.call_args_list[0], unittest.mock.call(coalition_ui.page_coalition_truth))
+        self.assertEqual(event.ui_page_appear.call_count, 2)
         reader.assert_not_called()
         event.device.click.assert_called_once_with(VERITAS_MODE_STORY)
 
